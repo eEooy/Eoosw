@@ -1,195 +1,214 @@
-const CFG = {
-  tpl: '{prefix}{in_label}{flag} {country}{city_tag} {index} {tags}',
-  wrapL: '「',
-  wrapR: '」 ',
-  noWrap: false,
-  junk: ['剩余流量', '套餐到期', '距离下次重置', '官网', '网址', '导航', '防失联', 'TG群', '频道', '公告', '过期', '重置', '更新订阅', '时间', '流量'],
-  tiers: ['IEPL', 'IPLC', '专线', '家宽', '住宅', 'BGP', 'GIA', '软银', '9929', 'CMIN2', '4837', 'Ultra', 'Max', 'Plus', 'Pro', 'SVIP', 'VIP', 'Lite', 'Mini', '高级', '游戏'],
-  tierMap: {
-    'iepl': 'IEPL', 'iplc': 'IPLC', 'bgp': 'BGP', 'gia': 'GIA', 'cmin2': 'CMIN2',
-    'ultra': 'Ultra', 'max': 'Max', 'plus': 'Plus', 'pro': 'Pro', 'svip': 'SVIP',
-    'vip': 'VIP', 'lite': 'Lite', 'mini': 'Mini'
-  },
-  lineRules: [
-    { re: /blossom|sixtynet|frontier|fron|家宽|住宅|isp/i, tag: '家宽', rank: 1 },
-    { re: /bwh|bandwagon|mega|瓦工|搬瓦工/i, tag: 'BWH瓦工', rank: 2 },
-    { re: /dmit|corona|大妈/i, tag: 'DMIT大妈', rank: 3 },
-    { re: /lightlayer|ll-/i, tag: 'LightLayer', rank: 4 },
-    { re: /raksmart|rak/i, tag: 'RakSmart·单向', rank: 5 },
-    { re: /4837|bestvm|备用|应急/i, tag: '4837备用', rank: 6 }
-  ],
-  excludeCountries: [],
-  cityCountries: ['US', 'CA', 'AU', 'RU'],
-  prefix: '',
-  sep: ' · ',
+const DEFAULT_CFG = {
+  nameTemplate: '{prefix}{in_label}{flag} {country}{city_tag} {index} {tags}',
+  prefixLeft: '「',
+  prefixRight: '」 ',
+  noWrapPrefix: false,
+  airportPrefix: '',
+  tagSep: ' · ',
+  allowProtos: ['anytls', 'hysteria2'],
+  mergeProto: false,
+  hyFirst: false,
   onlyCnEntry: true,
   showEntry: true,
   showProto: true,
   showSubTag: false,
   showPing: false,
-  hideSingleIdx: true,
-  detectNative: true,
+  hideSingleIndex: true,
+  detectNativeIp: true,
   nativeTag: '原生',
-  hide1x: true,
-  mergeProto: false,
-  allowedProtos: ['anytls', 'hysteria2'],
-  protoPriority: ['anytls', 'hysteria2'],
+  hide1xRate: true,
+  showCityCountries: ['US', 'CA', 'AU', 'RU'],
+  excludeCountries: [],
+  junkKeywords: ['剩余流量', '套餐到期', '距离下次重置', '官网', '网址', '导航', '防失联', 'TG群', '频道', '公告', '过期', '重置', '更新订阅', '时间', '流量'],
+  tierKeywords: ['家宽', '住宅', 'IEPL', 'IPLC', '专线', 'BGP', 'GIA', '软银', 'Plus', 'Pro', 'Ultra', 'Max', 'VIP', 'SVIP', 'Lite', 'Mini', '高级', '游戏'],
   countryOrder: ['香港', '台湾', '日本', '新加坡', '美国', '韩国', '英国', '德国', '荷兰', '加拿大', '澳大利亚'],
-  switchMs: 15,
+  switchThresholdMs: 15,
   ewmaAlpha: 0.6,
-  concurrency: 10,
-  firstTimeout: 2500,
+  concurrency: 12,
+  firstTimeout: 1800,
   cachedTimeout: 0,
   cacheHours: 48,
-  maxCache: 600,
+  maxCacheEntries: 600,
   testUrl: 'http://1.1.1.1',
-  protoMap: { 'anytls': 'AnyTLS', 'hysteria2': 'Hy2' }
+  protoMap: {
+    'anytls': 'AnyTLS',
+    'hysteria2': 'Hy2'
+  }
 };
 
-const CACHE_KEY = 'gm_loon_v27_1';
+const CACHE_KEY = 'gm_loon_v27_2';
 
-const COUNTRIES = {
-  'CN': ['中国', '🇨🇳'], 'US': ['美国', '🇺🇸'], 'HK': ['香港', '🇭🇰'], 'JP': ['日本', '🇯🇵'],
-  'SG': ['新加坡', '🇸🇬'], 'TW': ['台湾', '🇹🇼'], 'KR': ['韩国', '🇰🇷'], 'GB': ['英国', '🇬🇧'],
-  'DE': ['德国', '🇩🇪'], 'NL': ['荷兰', '🇳🇱'], 'CA': ['加拿大', '🇨🇦'], 'AU': ['澳大利亚', '🇦🇺'],
-  'FR': ['法国', '🇫🇷'], 'RU': ['俄罗斯', '🇷🇺'], 'IN': ['印度', '🇮🇳'], 'TR': ['土耳其', '🇹🇷'],
-  'MY': ['马来西亚', '🇲🇾'], 'TH': ['泰国', '🇹🇭'], 'VN': ['越南', '🇻🇳'], 'PH': ['菲律宾', '🇵🇭']
+const LINE_RULES = [
+  { key: 'bwh', tag: 'BWH瓦工', rank: 1, re: /bwh|bandwagon|mega|瓦工|搬瓦工/i },
+  { key: 'dmit', tag: 'DMIT大妈', rank: 2, re: /dmit|corona|大妈/i },
+  { key: 'll', tag: 'LightLayer', rank: 3, re: /lightlayer|ll-/i },
+  { key: 'rak', tag: 'RakSmart·单向', rank: 4, re: /raksmart|rak/i },
+  { key: '4837', tag: '4837备用', rank: 5, re: /4837|bestvm|备用/i }
+];
+
+const COUNTRY_MAP = {
+  'CN': { name: '中国', flag: '🇨🇳' },
+  'US': { name: '美国', flag: '🇺🇸' },
+  'HK': { name: '香港', flag: '🇭🇰' },
+  'JP': { name: '日本', flag: '🇯🇵' },
+  'SG': { name: '新加坡', flag: '🇸🇬' },
+  'TW': { name: '台湾', flag: '🇹🇼' },
+  'KR': { name: '韩国', flag: '🇰🇷' },
+  'GB': { name: '英国', flag: '🇬🇧' },
+  'DE': { name: '德国', flag: '🇩🇪' },
+  'NL': { name: '荷兰', flag: '🇳🇱' },
+  'CA': { name: '加拿大', flag: '🇨🇦' },
+  'AU': { name: '澳大利亚', flag: '🇦🇺' },
+  'FR': { name: '法国', flag: '🇫🇷' },
+  'RU': { name: '俄罗斯', flag: '🇷🇺' }
 };
 
-const CITIES = {
-  'San Jose': '圣何塞', 'Los Angeles': '洛杉矶', 'Seattle': '西雅图', 'Santa Clara': '圣克拉拉',
-  'Fremont': '弗里蒙特', 'Phoenix': '凤凰城', 'Dallas': '达拉斯', 'Chicago': '芝加哥',
-  'New York': '纽约', 'Ashburn': '阿什本', 'Miami': '迈阿密', 'Atlanta': '亚特兰大',
-  'Denver': '丹佛', 'Salt Lake City': '盐湖城', 'Portland': '波特兰', 'San Francisco': '旧金山',
-  'Tokyo': '东京', 'Osaka': '大阪', 'Seoul': '首尔', 'London': '伦敦',
-  'Frankfurt': '法兰克福', 'Amsterdam': '阿姆斯特丹', 'Toronto': '多伦多', 'Vancouver': '温哥华',
+const CITY_MAP = {
+  'San Jose': '圣何塞', 'Los Angeles': '洛杉矶', 'Seattle': '西雅图',
+  'Santa Clara': '圣克拉拉', 'Fremont': '弗里蒙特', 'Phoenix': '凤凰城',
+  'Dallas': '达拉斯', 'Chicago': '芝加哥', 'New York': '纽约',
+  'Ashburn': '阿什本', 'Miami': '迈阿密', 'Atlanta': '亚特兰大',
+  'Denver': '丹佛', 'Salt Lake City': '盐湖城', 'Portland': '波特兰',
+  'San Francisco': '旧金山', 'Tokyo': '东京', 'Osaka': '大阪',
+  'Seoul': '首尔', 'London': '伦敦', 'Frankfurt': '法兰克福',
+  'Amsterdam': '阿姆斯特丹', 'Toronto': '多伦多', 'Vancouver': '温哥华',
   'Sydney': '悉尼', 'Melbourne': '墨尔本', 'Moscow': '莫斯科'
 };
 
-const DC_RE = /amazon|aws|google|gcp|microsoft|azure|oracle|digitalocean|linode|akamai|vultr|ovh|hetzner|cloudflare|alibaba|aliyun|tencent|huawei|zenlayer|cogent|quadranet|psychz|multacom|colocrossing|leaseweb|choopa|constant|contabo|scaleway|upcloud|bandwagon|bwh|dmit|racknerd|cloudcone|cloudnium|dedirock|hostdzire|raksmart|lightlayer|aethercloud|sixtynet|blossom|novixlink|matrixidc|bestvm|gcore|datacamp|m247|serverius|frantech|buyvm|sharktech|ceranetworks|krypt|zenlayer/i;
-const ISP_RE = /comcast|at&t|att|verizon|spectrum|charter|cox|frontier|centurylink|t-mobile|ntt|kddi|softbank|rakuten|hkt|pccw|hinet|chunghwa|cht|taiwan mobile|fareastone|singtel|starhub|m1|kt|sk broadband|lg uplus|bt|virgin media|deutsche telekom|vodafone|orange|telstra|rogers|bell/i;
+const DC_REGEX = /amazon|aws|google|gcp|microsoft|azure|oracle|digitalocean|vultr|linode|akamai|ovh|hetzner|choopa|constant|leaseweb|datacenter|hosting|server|cloud|cdn|cloudflare|fastly|alibaba|aliyun|tencent|huawei|ucloud|zenlayer|psychz|quadranet|sharktech|cogent|he\.net|colocrossing|multacom|pacificrack|racknerd|bwh|bandwagon|dmit|raksmart|lightlayer|cloudcone|cloudnium|dedirock|hostdzire|aethercloud|novixlink|matrixidc|bestvm/i;
+const RES_REGEX = /frontier|comcast|at&t|att|verizon|spectrum|cox|charter|t-mobile|ntt|kddi|softbank|nuro|hinet|chunghwa|hkt|pccw|netvigator|hkbn|singtel|starhub|m1|kt|sk broadband|lg uplus|bt|virgin media|deutsche telekom|vodafone|orange|blossom|sixtynet/i;
 
-function getArgs() {
-  const a = (typeof $arguments !== 'undefined' && $arguments) ? $arguments : {};
-  const c = Object.assign({}, CFG);
-  if (a.name) {
-    try { c.prefix = decodeURIComponent(String(a.name)).trim(); } catch (e) { c.prefix = String(a.name).trim(); }
-  }
-  if (a.nowrap !== undefined && a.nowrap !== false && a.nowrap !== 'false') c.noWrap = true;
-  if (a.noentry !== undefined) c.showEntry = false;
-  if (a.nocity !== undefined) c.cityCountries = [];
-  if (a.noproto !== undefined) c.showProto = false;
-  if (a.nonative !== undefined) c.detectNative = false;
-  if (a.mergeproto !== undefined) c.mergeProto = true;
-  if (a.hyfirst !== undefined) c.protoPriority = ['hysteria2', 'anytls'];
-  if (a.ping !== undefined) {
-    c.showPing = true;
-    if (c.cachedTimeout === 0) c.cachedTimeout = 1000;
-  }
-  if (a.timeout && !isNaN(Number(a.timeout))) c.firstTimeout = Number(a.timeout);
-  if (a.cd !== undefined && !isNaN(Number(a.cd))) c.cachedTimeout = Number(a.cd);
-  if (a.bs && !isNaN(Number(a.bs))) c.concurrency = Math.max(1, Math.min(16, Number(a.bs)));
-  if (a.subtag !== undefined) c.showSubTag = true;
-  c.refresh = a.refresh !== undefined;
-  return c;
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function cleanName(raw) {
+function safeDecode(s) {
+  try { return decodeURIComponent(s); } catch (e) { return s; }
+}
+
+function getConfig() {
+  const args = (typeof $arguments !== 'undefined' && $arguments) ? $arguments : {};
+  const cfg = Object.assign({}, DEFAULT_CFG);
+  if (args.name) cfg.airportPrefix = safeDecode(String(args.name)).trim();
+  if (args.nowrap !== undefined && args.nowrap !== false && args.nowrap !== 'false') cfg.noWrapPrefix = true;
+  if (args.noentry !== undefined) cfg.showEntry = false;
+  if (args.nocity !== undefined) cfg.showCityCountries = [];
+  if (args.noproto !== undefined) cfg.showProto = false;
+  if (args.nonative !== undefined) cfg.detectNativeIp = false;
+  if (args.mergeproto !== undefined) cfg.mergeProto = true;
+  if (args.hyfirst !== undefined) cfg.hyFirst = true;
+  if (args.subtag !== undefined) cfg.showSubTag = true;
+  if (args.ping !== undefined) {
+    cfg.showPing = true;
+    if (args.cd === undefined) cfg.cachedTimeout = 800;
+  }
+  if (args.fast !== undefined) cfg.cachedTimeout = 0;
+  if (args.cd !== undefined && !isNaN(Number(args.cd))) cfg.cachedTimeout = Number(args.cd);
+  if (args.timeout && !isNaN(Number(args.timeout))) cfg.firstTimeout = Number(args.timeout);
+  if (args.bs && !isNaN(Number(args.bs))) cfg.concurrency = Math.max(1, Math.min(20, Number(args.bs)));
+  cfg.forceRefresh = args.refresh !== undefined;
+  return cfg;
+}
+
+function cleanNodeName(raw) {
   if (!raw) return '';
-  return String(raw)
+  return raw
     .replace(/\s*\d+(?:\.\d+)?\s*[KMGT]?B\s*📊.*$/i, '')
     .replace(/\s*\d+\s*天\s*⏳.*$/i, '')
-    .replace(/[-_\s]+(?:anytls|hysteria2|hy2|vless|vmess|trojan|tuic|ss|ssr)$/i, '')
-    .replace(/[-_\s]+[A-Fa-f0-9]{4,8}(?=[-_\s|]|$)/g, '')
-    .replace(/\s+/g, ' ')
+    .replace(/[-_|\s]+[0-9A-Fa-f]{4,10}(?:[-_](?:anytls|hysteria2|hy2|vless|vmess|trojan|ss|tuic))?\s*$/i, '')
+    .replace(/[-_|\s]+(?:anytls|hysteria2|hy2)\s*$/i, '')
     .trim();
 }
 
-function getFp(p) {
-  return [p.type, p.server, p.port, p.uuid || p.password || '', p.servername || p.sni || '', p.network || '', p.obfs || ''].join('|');
+function isJunk(raw, cfg) {
+  const c = cleanNodeName(raw);
+  return !c || cfg.junkKeywords.some(k => c.indexOf(k) !== -1);
 }
 
-function parseMeta(raw, server, c) {
-  const name = cleanName(raw);
-  const full = name + ' ' + (server || '');
-  let lineTag = '';
-  let lineRank = 99;
-  for (let i = 0; i < c.lineRules.length; i++) {
-    if (c.lineRules[i].re.test(full)) {
-      lineTag = c.lineRules[i].tag;
-      lineRank = c.lineRules[i].rank;
-      break;
-    }
+function getFingerprint(p) {
+  return [p.type, p.server, p.port, p.uuid || p.password || '', p.servername || p.sni || '', p.network || ''].join('|');
+}
+
+function detectLine(p, cleanName) {
+  const src = ((p.server || '') + ' ' + cleanName).toLowerCase();
+  for (let i = 0; i < LINE_RULES.length; i++) {
+    if (LINE_RULES[i].re.test(src)) return LINE_RULES[i];
   }
-  const rm = name.match(/(?:(?:\[|\(|【|\s|^)([0-9]+(?:\.[0-9]+)?)\s*(?:x|X|倍)(?:\]|\)|】|\s|$))|(?:(?:x|X)([0-9]+(?:\.[0-9]+)?)(?:\]|\)|】|\s|$))/);
+  return { key: 'std', tag: '', rank: 9 };
+}
+
+function extractTags(p, cleanName, cfg) {
+  const rateM = cleanName.match(/(?:(?:\[|\(|【|\s|^)([0-9]+(?:\.[0-9]+)?)\s*(?:x|X|倍)(?:\]|\)|】|\s|$))|(?:(?:x|X)([0-9]+(?:\.[0-9]+)?)(?:\]|\)|】|\s|$))/);
   let rate = '';
-  if (rm) {
-    const v = parseFloat(rm[1] || rm[2]);
-    if (!isNaN(v) && !(c.hide1x && v === 1)) rate = v + 'x';
+  if (rateM) {
+    const v = parseFloat(rateM[1] || rateM[2]);
+    if (!isNaN(v) && !(cfg.hide1xRate && v === 1)) rate = v + 'x';
   }
+
   const tiers = [];
-  for (let i = 0; i < c.tiers.length; i++) {
-    const kw = c.tiers[i];
-    if (kw === lineTag) continue;
-    const esc = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re = /^[a-zA-Z0-9]+$/.test(kw) ? new RegExp('(?:^|[^a-zA-Z0-9])' + esc + '(?:[^a-zA-Z0-9]|$)', 'i') : new RegExp(esc, 'i');
-    if (re.test(name)) {
-      const norm = c.tierMap[kw.toLowerCase()] || kw;
-      if (tiers.indexOf(norm) === -1) tiers.push(norm);
-    }
+  for (let i = 0; i < cfg.tierKeywords.length; i++) {
+    const kw = cfg.tierKeywords[i];
+    const esc = escapeRegex(kw);
+    const re = /^[a-zA-Z0-9]+$/.test(kw)
+      ? new RegExp('(?:^|[^a-zA-Z])' + esc + '(?:[^a-zA-Z]|$)', 'i')
+      : new RegExp(esc, 'i');
+    if (re.test(cleanName) && tiers.indexOf(kw) === -1) tiers.push(kw);
   }
-  let tierRank = 99;
-  if (/IEPL|IPLC|专线/.test(tiers.join(' '))) tierRank = 1;
-  else if (lineTag === '家宽' || /家宽|住宅/.test(tiers.join(' '))) tierRank = 2;
-  else if (tiers.indexOf('Ultra') !== -1) tierRank = 3;
-  else if (tiers.indexOf('Max') !== -1) tierRank = 4;
-  else if (tiers.indexOf('Plus') !== -1) tierRank = 5;
-  else if (tiers.indexOf('Pro') !== -1) tierRank = 6;
-  return { clean: name, lineTag: lineTag, lineRank: lineRank, rate: rate, tier: tiers.join(' '), tierRank: tierRank };
+  if ((/fron|blossom|sixtynet|家宽|住宅/i.test((p.server || '') + ' ' + cleanName)) && tiers.indexOf('家宽') === -1) {
+    tiers.unshift('家宽');
+  }
+
+  const tierStr = tiers.join(' ');
+  let tierRank = 50;
+  if (/家宽|住宅/i.test(tierStr)) tierRank = 1;
+  else if (/IEPL|IPLC|专线/i.test(tierStr)) tierRank = 2;
+  else if (/GIA|软银/i.test(tierStr)) tierRank = 3;
+  else if (/Ultra|Max/i.test(tierStr)) tierRank = 4;
+  else if (/Plus/i.test(tierStr)) tierRank = 5;
+  else if (/Pro/i.test(tierStr)) tierRank = 6;
+  else if (/VIP|SVIP/i.test(tierStr)) tierRank = 7;
+
+  return { rate, tierStr, tierRank };
 }
 
-function getCnIsp(d) {
-  const s = ((d.isp || '') + ' ' + (d.as || '') + ' ' + (d.org || '')).toLowerCase();
-  if (/chinanet|telecom|ctcc|4134|4809|23764/.test(s)) return '🅳';
-  if (/unicom|cncgroup|4837|9929|10099/.test(s)) return '🅻';
-  if (/mobile|cmnet|9808|58453/.test(s)) return '🆈';
-  return /edu|cernet/.test(s) ? '教育网' : 'BGP';
+function isGenuineNative(outData, tierStr) {
+  if (/家宽|住宅|原生/i.test(tierStr)) return true;
+  const info = [outData.isp, outData.org, outData.as].filter(Boolean).join(' ');
+  if (RES_REGEX.test(info)) return true;
+  if (outData.hosting === true || DC_REGEX.test(info)) return false;
+  return outData.hosting === false;
 }
 
-function isNative(out, tier, lineTag) {
-  if (/原生|家宽|住宅/.test(tier) || lineTag === '家宽') return false;
-  const info = (out.isp || '') + ' ' + (out.org || '') + ' ' + (out.as || '');
-  if (DC_RE.test(info)) return false;
-  if (ISP_RE.test(info)) return true;
-  return out.hosting === false;
+function isIp(s) {
+  return /^(?:\d{1,3}\.){3}\d{1,3}$/.test(s) || s.indexOf(':') !== -1;
 }
 
-async function resolveDns($, host, timeout) {
-  if (!host || /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) || host.indexOf(':') !== -1) return host;
+async function resolveDns($, domain, timeout) {
+  if (isIp(domain)) return domain;
   try {
     const res = await $.http.get({
-      url: 'https://223.5.5.5/resolve?name=' + encodeURIComponent(host) + '&type=A',
+      url: 'https://223.5.5.5/resolve?name=' + encodeURIComponent(domain) + '&type=A',
       headers: { 'Accept': 'application/dns-json' },
-      timeout: Math.min(timeout, 1500)
+      timeout: Math.min(timeout, 1200)
     });
     const j = JSON.parse(res.body);
     if (j && Array.isArray(j.Answer)) {
-      const a = j.Answer.find(function (r) { return r.type === 1 && r.data; });
+      const a = j.Answer.find(r => r.type === 1 && r.data);
       if (a) return a.data;
     }
   } catch (e) {}
-  return host;
+  return domain;
 }
 
-async function queryGeo($, target, proxy, timeout) {
+async function queryGeo($, target, proxyNode, timeout) {
+  const req1 = {
+    url: 'http://ip-api.com/json/' + (target ? encodeURIComponent(target) : '') + '?fields=status,country,countryCode,city,isp,org,as,hosting,query&lang=zh-CN',
+    timeout
+  };
+  if (proxyNode) req1.node = proxyNode;
   try {
     const t0 = Date.now();
-    const req = {
-      url: 'http://ip-api.com/json/' + (target ? encodeURIComponent(target) : '') + '?fields=status,country,countryCode,city,isp,org,as,hosting,query&lang=zh-CN',
-      timeout: timeout
-    };
-    if (proxy) req.node = proxy;
-    const res = await $.http.get(req);
+    const res = await $.http.get(req1);
     const d = JSON.parse(res.body);
     if (d && d.status === 'success' && d.query) {
       d.rtt = Date.now() - t0;
@@ -197,14 +216,14 @@ async function queryGeo($, target, proxy, timeout) {
     }
   } catch (e) {}
 
+  const req2 = {
+    url: 'http://ipwho.is/' + (target ? encodeURIComponent(target) : ''),
+    timeout
+  };
+  if (proxyNode) req2.node = proxyNode;
   try {
     const t0 = Date.now();
-    const req = {
-      url: 'http://ipwho.is/' + (target ? encodeURIComponent(target) : ''),
-      timeout: timeout
-    };
-    if (proxy) req.node = proxy;
-    const res = await $.http.get(req);
+    const res = await $.http.get(req2);
     const d = JSON.parse(res.body);
     if (d && d.success && d.ip) {
       return {
@@ -213,267 +232,265 @@ async function queryGeo($, target, proxy, timeout) {
         country: d.country,
         countryCode: d.country_code,
         city: d.city || '',
-        isp: (d.connection && d.connection.isp) ? d.connection.isp : '',
-        org: (d.connection && d.connection.org) ? d.connection.org : '',
+        isp: (d.connection && d.connection.isp) || '',
+        org: (d.connection && d.connection.org) || '',
         as: (d.connection && d.connection.asn) ? ('AS' + d.connection.asn) : '',
         hosting: d.type === 'hosting',
         rtt: Date.now() - t0
       };
     }
   } catch (e) {}
-
   return null;
 }
 
-async function runPool(items, limit, worker) {
+async function runPool(items, limit, fn) {
   const out = new Array(items.length);
   let idx = 0;
-  const n = Math.min(limit, items.length);
-  const runners = [];
-  for (let i = 0; i < n; i++) {
-    runners.push((async function () {
-      while (true) {
-        const cur = idx++;
-        if (cur >= items.length) break;
-        out[cur] = await worker(items[cur], cur);
-      }
-    })());
-  }
-  await Promise.all(runners);
+  const workers = new Array(Math.min(limit, items.length)).fill(0).map(async () => {
+    while (idx < items.length) {
+      const i = idx++;
+      out[i] = await fn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
   return out;
+}
+
+function getCnIsp(d) {
+  const s = ((d.isp || '') + ' ' + (d.as || '') + ' ' + (d.org || '')).toLowerCase();
+  if (/chinanet|telecom|ctcc|4134|4809|23764/.test(s)) return '🅳';
+  if (/unicom|cncgroup|4837|9929|10099/.test(s)) return '🅻';
+  if (/mobile|cmnet|9808|58453/.test(s)) return '🆈';
+  return 'BGP';
 }
 
 async function operator(proxies) {
   const $ = $substore;
-  const c = getArgs();
-  const tStart = Date.now();
-  const ttl = c.cacheHours * 3600000;
+  const cfg = getConfig();
+  const start = Date.now();
+  const now = start;
+  const ttl = cfg.cacheHours * 3600000;
 
-  if (!Array.isArray(proxies) || proxies.length === 0) return proxies;
-
-  const seenFp = new Set();
   const filtered = [];
+  const seenFp = {};
   for (let i = 0; i < proxies.length; i++) {
     const p = proxies[i];
-    if (!p || !p.name) continue;
-    const cn = cleanName(p.name);
-    if (!cn || c.junk.some(function (k) { return cn.indexOf(k) !== -1; })) continue;
-    const proto = String(p.type || '').toLowerCase();
-    if (c.allowedProtos.indexOf(proto) === -1) continue;
-    const fp = getFp(p);
-    if (seenFp.has(fp)) continue;
-    seenFp.add(fp);
-    filtered.push({ proxy: p, fp: fp, proto: proto, meta: parseMeta(p.name, p.server, c) });
+    const t = (p.type || '').toLowerCase();
+    if (cfg.allowProtos.indexOf(t) === -1 || isJunk(p.name, cfg)) continue;
+    const fp = getFingerprint(p);
+    if (!seenFp[fp]) {
+      seenFp[fp] = true;
+      filtered.push(p);
+    }
   }
-
   if (filtered.length === 0) return proxies;
 
-  let store = { entries: {}, nodes: {}, winners: {} };
-  let dirty = c.refresh;
-  if (!c.refresh) {
+  let store = { nodes: {}, entries: {}, winners: {} };
+  let dirty = false;
+  if (!cfg.forceRefresh) {
     try {
       const raw = $.read(CACHE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && parsed.nodes) {
-          store = {
-            entries: parsed.entries || {},
-            nodes: parsed.nodes || {},
-            winners: parsed.winners || {}
-          };
-        }
+        if (parsed && parsed.nodes) store = parsed;
       }
     } catch (e) {}
+  } else {
+    dirty = true;
   }
 
-  function prune(bucket) {
-    const keys = Object.keys(bucket).filter(function (k) { return bucket[k] && bucket[k].ts && (tStart - bucket[k].ts <= ttl); });
-    if (keys.length > c.maxCache) {
-      keys.sort(function (a, b) { return bucket[b].ts - bucket[a].ts; });
-      for (let i = c.maxCache; i < keys.length; i++) delete bucket[keys[i]];
-    }
-    const allKeys = Object.keys(bucket);
-    for (let i = 0; i < allKeys.length; i++) {
-      if (keys.indexOf(allKeys[i]) === -1) delete bucket[allKeys[i]];
+  for (const k in store.nodes) {
+    if (!store.nodes[k].ts || now - store.nodes[k].ts > ttl) {
+      delete store.nodes[k];
+      dirty = true;
     }
   }
-  prune(store.entries);
-  prune(store.nodes);
-
-  if (c.showEntry) {
-    const hosts = [];
-    for (let i = 0; i < filtered.length; i++) {
-      const h = filtered[i].proxy.server;
-      if (h && (!store.entries[h] || (tStart - store.entries[h].ts > ttl)) && hosts.indexOf(h) === -1) {
-        hosts.push(h);
-      }
-    }
-    if (hosts.length > 0) {
-      await runPool(hosts, c.concurrency, async function (h) {
-        const ip = await resolveDns($, h, c.firstTimeout);
-        const geo = await queryGeo($, ip, null, c.firstTimeout);
-        store.entries[h] = { data: geo, ts: tStart };
-        dirty = true;
-      });
+  for (const k in store.entries) {
+    if (!store.entries[k].ts || now - store.entries[k].ts > ttl) {
+      delete store.entries[k];
+      dirty = true;
     }
   }
 
-  const results = await runPool(filtered, c.concurrency, async function (item) {
-    const { proxy, fp, proto, meta } = item;
+  const servers = [];
+  const serverSet = {};
+  for (let i = 0; i < filtered.length; i++) {
+    const s = filtered[i].server;
+    if (s && !serverSet[s]) {
+      serverSet[s] = true;
+      servers.push(s);
+    }
+  }
+
+  await runPool(servers, cfg.concurrency, async (srv) => {
+    if (store.entries[srv] && store.entries[srv].data) return;
+    const ip = await resolveDns($, srv, cfg.firstTimeout);
+    const geo = await queryGeo($, ip, null, cfg.firstTimeout);
+    if (geo) {
+      store.entries[srv] = { data: geo, ts: now };
+      dirty = true;
+    }
+  });
+
+  const probed = await runPool(filtered, cfg.concurrency, async (p) => {
+    const fp = getFingerprint(p);
+    const cleanName = cleanNodeName(p.name || '');
+    const line = detectLine(p, cleanName);
+    const tags = extractTags(p, cleanName, cfg);
     const cached = store.nodes[fp];
-    const inEntry = store.entries[proxy.server];
-    const inData = inEntry ? inEntry.data : null;
 
     if (cached && cached.out) {
       let ping = cached.ping || cached.out.rtt || 300;
-      if (c.cachedTimeout > 0) {
+      if (cfg.cachedTimeout > 0) {
         try {
           const t0 = Date.now();
-          await $.http.get({ url: c.testUrl, node: proxy, timeout: c.cachedTimeout });
+          await $.http.get({ url: cfg.testUrl, node: p, timeout: cfg.cachedTimeout });
           const live = Date.now() - t0;
-          ping = Math.round(c.ewmaAlpha * live + (1 - c.ewmaAlpha) * ping);
+          ping = Math.round(cfg.ewmaAlpha * live + (1 - cfg.ewmaAlpha) * ping);
           cached.ping = ping;
           dirty = true;
         } catch (e) {
           ping += 150;
         }
       }
-      return { proxy: proxy, fp: fp, proto: proto, meta: meta, inData: inData, out: cached.out, ping: ping };
+      const inData = (store.entries[p.server] && store.entries[p.server].data) || cached.in || null;
+      return { fp, proxy: p, inData, outData: cached.out, ping, line, tags };
     }
 
-    const out = await queryGeo($, '', proxy, c.firstTimeout);
-    if (!out) return null;
-    const ping = out.rtt || 300;
-    store.nodes[fp] = { out: out, ping: ping, ts: tStart };
+    const outData = await queryGeo($, '', p, cfg.firstTimeout);
+    if (!outData) return null;
+    const inData = (store.entries[p.server] && store.entries[p.server].data) || null;
+    const ping = outData.rtt || 300;
+    store.nodes[fp] = { in: inData, out: outData, ping, ts: now };
     dirty = true;
-    return { proxy: proxy, fp: fp, proto: proto, meta: meta, inData: inData, out: out, ping: ping };
+    return { fp, proxy: p, inData, outData, ping, line, tags };
   });
 
-  const valid = results.filter(Boolean);
-
+  const valid = probed.filter(Boolean);
   if (valid.length === 0) {
-    if (typeof $.notify === 'function') $.notify('Sub-Store 熔断保底', '节点探测全部超时，已保留清洗后的列表');
-    return filtered.map(function (x) {
-      x.proxy.name = '离线保底 · ' + x.meta.clean;
-      return x.proxy;
+    if (typeof $.notify === 'function') $.notify('Sub-Store 熔断保底', '节点探测超时，已清洗名称原样保留');
+    return filtered.map(p => {
+      p.name = '离线保底 · ' + cleanNodeName(p.name);
+      return p;
     });
   }
 
-  const groups = new Map();
+  const protoRank = cfg.hyFirst ? { 'hysteria2': 0, 'anytls': 1 } : { 'anytls': 0, 'hysteria2': 1 };
+  const groups = {};
   for (let i = 0; i < valid.length; i++) {
     const item = valid[i];
-    const cInfo = COUNTRIES[item.out.countryCode] || [item.out.country || '未知', '🌐'];
-    if (c.excludeCountries.indexOf(cInfo[0]) !== -1) continue;
-    const protoKey = c.mergeProto ? 'ALL' : item.proto;
-    const key = [item.out.query, protoKey, item.meta.tier, item.meta.rate].join('|');
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(item);
+    const cInfo = COUNTRY_MAP[item.outData.countryCode] || { name: item.outData.country || '未知', flag: '🌐' };
+    if (cfg.excludeCountries.indexOf(cInfo.name) !== -1) continue;
+    const pType = (item.proxy.type || '').toLowerCase();
+    const pKey = cfg.mergeProto ? 'merged' : pType;
+    const gKey = [item.outData.query, pKey, item.tags.tierStr, item.tags.rate].join('|');
+    if (!groups[gKey]) groups[gKey] = [];
+    groups[gKey].push(item);
   }
 
   const deduped = [];
-  groups.forEach(function (list, key) {
-    list.sort(function (a, b) {
-      if (a.meta.lineRank !== b.meta.lineRank) return a.meta.lineRank - b.meta.lineRank;
-      const pA = c.protoPriority.indexOf(a.proto);
-      const pB = c.protoPriority.indexOf(b.proto);
-      const rA = pA === -1 ? 99 : pA;
-      const rB = pB === -1 ? 99 : pB;
-      if (rA !== rB) return rA - rB;
+  for (const gKey in groups) {
+    const list = groups[gKey];
+    list.sort((a, b) => {
+      if (a.line.rank !== b.line.rank) return a.line.rank - b.line.rank;
+      const pa = protoRank[(a.proxy.type || '').toLowerCase()] || 0;
+      const pb = protoRank[(b.proxy.type || '').toLowerCase()] || 0;
+      if (pa !== pb) return pa - pb;
       return a.ping - b.ping;
     });
-
     let chosen = list[0];
-    const lastFp = store.winners[key];
+    const lastFp = store.winners[gKey];
     if (lastFp && chosen.fp !== lastFp) {
-      const inc = list.find(function (x) { return x.fp === lastFp; });
-      if (inc && inc.meta.lineRank === chosen.meta.lineRank && inc.proto === chosen.proto && (inc.ping - chosen.ping) < c.switchMs) {
-        chosen = inc;
+      const inc = list.find(x => x.fp === lastFp);
+      if (inc && inc.line.key === chosen.line.key && inc.proxy.type === chosen.proxy.type) {
+        if (inc.ping - chosen.ping < cfg.switchThresholdMs) chosen = inc;
       }
     }
-    if (store.winners[key] !== chosen.fp) {
-      store.winners[key] = chosen.fp;
+    if (store.winners[gKey] !== chosen.fp) {
+      store.winners[gKey] = chosen.fp;
       dirty = true;
     }
     deduped.push(chosen);
-  });
+  }
 
   if (dirty) {
+    const keys = Object.keys(store.nodes);
+    if (keys.length > cfg.maxCacheEntries) {
+      keys.sort((a, b) => store.nodes[b].ts - store.nodes[a].ts);
+      for (let i = cfg.maxCacheEntries; i < keys.length; i++) delete store.nodes[keys[i]];
+    }
     try { $.write(JSON.stringify(store), CACHE_KEY); } catch (e) {}
   }
 
-  const enriched = deduped.map(function (item) {
-    const cInfo = COUNTRIES[item.out.countryCode] || [item.out.country || '未知', '🌐'];
-    const rawCity = (item.out.city || '').trim();
-    const city = CITIES[rawCity] || rawCity;
-    const cityTag = (c.cityCountries.indexOf(item.out.countryCode) !== -1 && city && city !== cInfo[0]) ? ('·' + city) : '';
-
+  const enriched = deduped.map((item) => {
+    const cInfo = COUNTRY_MAP[item.outData.countryCode] || { name: item.outData.country || '未知', flag: '🌐' };
     let inLabel = '';
-    if (c.showEntry && item.inData && item.inData.query && item.inData.query !== item.out.query) {
-      if (item.inData.countryCode === 'CN') {
-        inLabel = getCnIsp(item.inData) + (item.inData.city || '').replace(/市$/, '') + ' → ';
-      } else if (!c.onlyCnEntry) {
-        const ic = COUNTRIES[item.inData.countryCode] || [item.inData.country || '境外', '🌐'];
-        inLabel = ic[1] + ' ' + ic[0] + ' → ';
-      }
+    if (cfg.showEntry && item.inData && item.inData.query && item.inData.query !== item.outData.query && item.inData.countryCode === 'CN') {
+      inLabel = getCnIsp(item.inData) + (item.inData.city || '').replace(/市$/, '') + ' → ';
     }
-
-    const gKey = [cInfo[0], cityTag, item.meta.tierRank, item.meta.tier, item.meta.lineRank, item.meta.lineTag].join('_');
-    return Object.assign({}, item, { country: cInfo[0], flag: cInfo[1], cityTag: cityTag, inLabel: inLabel, gKey: gKey });
+    const rawCity = (item.outData.city || '').trim();
+    const cityCn = CITY_MAP[rawCity] || rawCity;
+    const cityTag = (cfg.showCityCountries.indexOf(item.outData.countryCode) !== -1 && cityCn && cityCn !== cInfo.name) ? ('·' + cityCn) : '';
+    const idxGroup = [cInfo.name, cityTag, item.tags.tierStr, item.line.tag].join('_');
+    return Object.assign({}, item, { cInfo, inLabel, cityTag, idxGroup });
   });
 
-  enriched.sort(function (a, b) {
-    const oA = c.countryOrder.indexOf(a.country);
-    const oB = c.countryOrder.indexOf(b.country);
-    const rA = oA === -1 ? 99 : oA;
-    const rB = oB === -1 ? 99 : oB;
-    if (rA !== rB) return rA - rB;
-    if (a.meta.tierRank !== b.meta.tierRank) return a.meta.tierRank - b.meta.tierRank;
-    if (a.meta.lineRank !== b.meta.lineRank) return a.meta.lineRank - b.meta.lineRank;
+  enriched.sort((a, b) => {
+    const ca = cfg.countryOrder.indexOf(a.cInfo.name);
+    const cb = cfg.countryOrder.indexOf(b.cInfo.name);
+    const ra = ca === -1 ? 999 : ca;
+    const rb = cb === -1 ? 999 : cb;
+    if (ra !== rb) return ra - rb;
+    if (a.tags.tierRank !== b.tags.tierRank) return a.tags.tierRank - b.tags.tierRank;
+    if (a.line.rank !== b.line.rank) return a.line.rank - b.line.rank;
     if (a.cityTag !== b.cityTag) return a.cityTag.localeCompare(b.cityTag, 'zh-CN');
-    if (a.ping !== b.ping) return a.ping - b.ping;
-    return a.proto.localeCompare(b.proto);
+    const pa = protoRank[(a.proxy.type || '').toLowerCase()] || 0;
+    const pb = protoRank[(b.proxy.type || '').toLowerCase()] || 0;
+    if (pa !== pb) return pa - pb;
+    return a.ping - b.ping;
   });
 
   const totals = {};
   for (let i = 0; i < enriched.length; i++) {
-    const k = enriched[i].gKey;
+    const k = enriched[i].idxGroup;
     totals[k] = (totals[k] || 0) + 1;
   }
 
-  const counts = {};
-  const finalList = enriched.map(function (item) {
-    const { proxy, out, ping, proto, meta, country, flag, cityTag, inLabel, gKey } = item;
-    const rawPre = c.prefix || ((c.showSubTag && proxy._subName) ? proxy._subName : '');
-    const prefixStr = rawPre ? (c.noWrap ? (rawPre + ' ') : (c.wrapL + rawPre + c.wrapR)) : '';
+  const counters = {};
+  const result = enriched.map((item) => {
+    const p = item.proxy;
+    const rawType = (p.type || '').toLowerCase();
+    const protoLabel = cfg.protoMap[rawType] || rawType.toUpperCase();
+    const rawPrefix = cfg.airportPrefix || ((cfg.showSubTag && p._subName) ? p._subName : '');
+    const prefixStr = rawPrefix ? (cfg.noWrapPrefix ? (rawPrefix + ' ') : (cfg.prefixLeft + rawPrefix + cfg.prefixRight)) : '';
 
-    const nativeStr = (c.detectNative && isNative(out, meta.tier, meta.lineTag)) ? c.nativeTag : '';
-    const v6Str = (out.query && out.query.indexOf(':') !== -1) ? 'IPv6' : '';
-    const pingStr = (c.showPing && ping && ping < 999) ? (ping + 'ms') : '';
-    const protoStr = c.showProto ? (c.protoMap[proto] || proto.toUpperCase()) : '';
+    const nativeStr = (cfg.detectNativeIp && isGenuineNative(item.outData, item.tags.tierStr) && !/家宽|住宅|原生/.test(item.tags.tierStr)) ? cfg.nativeTag : '';
+    const ipv6Str = (item.outData.query && item.outData.query.indexOf(':') !== -1) ? 'IPv6' : '';
+    const pingStr = (cfg.showPing && item.ping && item.ping < 999) ? (item.ping + 'ms') : '';
+    const protoStr = cfg.showProto ? protoLabel : '';
 
-    const tags = [meta.lineTag, meta.tier, nativeStr, meta.rate, v6Str, pingStr, protoStr].filter(Boolean).join(c.sep);
+    const tagArr = [item.line.tag, item.tags.tierStr, nativeStr, item.tags.rate, ipv6Str, pingStr, protoStr].filter(Boolean);
+    const tagsStr = tagArr.join(cfg.tagSep);
 
-    counts[gKey] = (counts[gKey] || 0) + 1;
-    const idxStr = (c.hideSingleIdx && totals[gKey] === 1) ? '' : String(counts[gKey]).padStart(2, '0');
+    counters[item.idxGroup] = (counters[item.idxGroup] || 0) + 1;
+    const indexStr = (cfg.hideSingleIndex && totals[item.idxGroup] === 1) ? '' : String(counters[item.idxGroup]).padStart(2, '0');
 
-    proxy.name = c.tpl
+    p.name = cfg.nameTemplate
       .replace('{prefix}', prefixStr)
-      .replace('{in_label}', inLabel)
-      .replace('{flag}', flag)
-      .replace('{country}', country)
-      .replace('{city_tag}', cityTag)
-      .replace('{index}', idxStr)
-      .replace('{tags}', tags)
+      .replace('{in_label}', item.inLabel)
+      .replace('{flag}', item.cInfo.flag)
+      .replace('{country}', item.cInfo.name)
+      .replace('{city_tag}', item.cityTag)
+      .replace('{index}', indexStr)
+      .replace('{tags}', tagsStr)
       .replace(/\s+/g, ' ')
       .trim();
-
-    return proxy;
+    return p;
   });
 
-  const sec = ((Date.now() - tStart) / 1000).toFixed(2);
+  const sec = ((Date.now() - start) / 1000).toFixed(2);
   if (typeof $.notify === 'function') {
-    $.notify('Loon 节点净化完成', '原 ' + proxies.length + ' → 独立真机 ' + finalList.length + ' 个（' + sec + 's）');
+    $.notify('Loon 节点净化完成', '原 ' + proxies.length + ' → 独立机器 ' + result.length + ' 条 (' + sec + 's)');
   }
-
-  return finalList;
+  return result;
 }
