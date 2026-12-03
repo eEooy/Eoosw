@@ -1,309 +1,540 @@
-const CFG = {
-  tpl: '{prefix}{in}{flag} {country}{city} {idx} {tags}',
-  wrap: ['「', '」 '],
+/**
+ * Sub-Store 节点净化与格式化脚本 (GitHub 托管 & 出入口城市增强版)
+ * 适用于：GitHub Raw 直链 -> 第三方/自建 Sub-Store 远程脚本 -> Loon 远程订阅
+ *
+ * 支持参数 ($arguments / URL #参数):
+ *   - name: 机场前缀名 (支持 URL Encode)
+ *   - nowrap: true/false，前缀是否不使用「」包裹
+ *   - mergeproto: true/false，同节点多协议去重合并
+ *   - hyfirst: true/false，Hy2 优先于 AnyTLS
+ *   - noproto: true/false，是否隐藏协议后缀（默认隐藏）
+ *   - city: true/false，是否显示城市名（默认显示）
+ *   - geo: true/false，文本无城市时是否异步查询入口 server 的 GEO 城市（默认 false，防托管限流/超时）
+ *   - showentry: true/false，若节点含入口信息，是否标注入口（默认 false）
+ *   - emptyfallback: true/false，筛选后无节点时是否回退返回原始 proxies（默认 false 返回 []）
+ */
+
+const DEFAULT_CONFIG = Object.freeze({
+  airportPrefix: '',
+  prefixLeft: '「',
+  prefixRight: '」 ',
   noWrap: false,
-  prefix: '',
-  sep: ' · ',
-  onlyCnIn: true,
-  showIn: true,
-  showProto: true,
-  showPing: false,
-  hideOne: true,
-  native: true,
-  hide1x: true,
+  allowedProtos: ['anytls', 'hysteria2'],
   mergeProto: false,
   hyFirst: false,
-  junk: ['剩余流量', '套餐到期', '距离下次重置', '官网', '网址', '导航', '防失联', 'TG群', '频道', '公告', '过期', '重置', '更新订阅', '时间', '流量'],
-  tiers: ['IEPL', 'IPLC', '家宽', '住宅', '专线', 'GIA', '软银', '4837', 'Plus', 'Pro', 'Ultra', 'Max', 'VIP', 'SVIP', 'BGP', 'Lite', 'Mini', '游戏', '高级'],
-  cityCountries: ['US', 'CA', 'AU', 'RU'],
-  excludeCountries: [],
-  order: ['香港', '台湾', '日本', '新加坡', '美国', '韩国', '英国', '德国', '荷兰', '加拿大', '澳大利亚'],
-  conc: 12,
-  tFirst: 1800,
-  tCache: 0,
-  ttl: 48 * 3600000,
-  maxCache: 600,
-  debounce: 15,
-  alpha: 0.6,
-  testUrl: 'http://1.1.1.1'
-};
+  showProto: false,
+  showCity: true,
+  enableGeoLookup: false,
+  geoConcurrency: 6,
+  geoTimeoutMs: 2500,
+  showEntry: false,
+  citySeparator: '·',
+  emptyFallback: false,
+  hideSingleIndex: true,
+  tagSeparator: ' · ',
+  junkKeywords: [
+    '剩余流量', '可用流量', '已用流量', '流量重置', '套餐到期', '到期时间',
+    '距离下次重置', '重置时间', '官网', '网址', '导航', '防失联',
+    'TG群', '频道', '公告', '过期', '更新订阅'
+  ],
+  tierList: [
+    '家宽', '住宅', 'IEPL', 'IPLC', '专线', 'GIA', '软银', 'BGP',
+    'Ultra', 'Max', 'Plus', 'Pro', 'VIP', 'SVIP', 'Lite', 'Mini'
+  ],
+  countryOrder: [
+    '香港', '台湾', '日本', '新加坡', '美国', '韩国',
+    '英国', '德国', '荷兰', '加拿大', '澳大利亚'
+  ]
+});
 
-const CK = 'gm_loon_v27';
-const C_MAP = { CN:['中国','🇨🇳'], US:['美国','🇺🇸'], HK:['香港','🇭🇰'], JP:['日本','🇯🇵'], SG:['新加坡','🇸🇬'], TW:['台湾','🇹🇼'], KR:['韩国','🇰🇷'], GB:['英国','🇬🇧'], DE:['德国','🇩🇪'], NL:['荷兰','🇳🇱'], CA:['加拿大','🇨🇦'], AU:['澳大利亚','🇦🇺'], FR:['法国','🇫🇷'], RU:['俄罗斯','🇷🇺'], IN:['印度','🇮🇳'], TR:['土耳其','🇹🇷'], MY:['马来西亚','🇲🇾'], TH:['泰国','🇹🇭'], VN:['越南','🇻🇳'], PH:['菲律宾','🇵🇭'] };
-const CITY_MAP = { 'San Jose':'圣何塞', 'Los Angeles':'洛杉矶', 'Seattle':'西雅图', 'Santa Clara':'圣克拉拉', 'Fremont':'弗里蒙特', 'Phoenix':'凤凰城', 'Dallas':'达拉斯', 'Chicago':'芝加哥', 'New York':'纽约', 'Ashburn':'阿什本', 'Miami':'迈阿密', 'Atlanta':'亚特兰大', 'Denver':'丹佛', 'Salt Lake City':'盐湖城', 'Portland':'波特兰', 'San Francisco':'旧金山', 'Tokyo':'东京', 'Osaka':'大阪', 'Seoul':'首尔', 'London':'伦敦', 'Frankfurt':'法兰克福', 'Amsterdam':'阿姆斯特丹', 'Toronto':'多伦多', 'Vancouver':'温哥华', 'Sydney':'悉尼', 'Melbourne':'墨尔本', 'Moscow':'莫斯科' };
-const IDC_RE = /amazon|aws|google|gcp|microsoft|azure|oracle|digitalocean|vultr|linode|akamai|cloudflare|ovh|hetzner|choopa|datacamp|m247|zenlayer|cogent|gtt|telia|hurricane|he\.net|quadranet|psychz|multacom|sharktech|racknerd|cloudcone|dedirock|hostdzire|raksmart|lightlayer|bandwagon|bwh|it7|dmit|colocrossing|tencent|alibaba|aliyun|huawei|ucloud/i;
-const RES_RE = /frontier|comcast|verizon|at&t|att|charter|spectrum|cox|t-mobile|ntt|kddi|softbank|hinet|chunghwa|hkt|pccw|singtel|starhub|kt|skt|lg u\+|virgin|bt|deutsche telekom|orange|blossom|sixtynet/i;
-const LINES = [
-  [/家宽|住宅|frontier|blossom|sixtynet/i, '家宽', 0],
-  [/bwh|bandwagon|瓦工|mega/i, 'BWH瓦工', 1],
-  [/dmit|大妈|corona/i, 'DMIT大妈', 2],
-  [/lightlayer/i, 'LightLayer', 3],
-  [/raksmart/i, 'RakSmart·单向', 4],
-  [/4837|bestvm|备用|应急/i, '4837备用', 6]
+const COUNTRY_RULES = [
+  { regex: /(?:^|[^a-z0-9])(?:hk|hong\s*kong)(?:[^a-z0-9]|$)|香港|狗妈|懒猫global/i, name: '香港', flag: '🇭🇰' },
+  { regex: /(?:^|[^a-z0-9])(?:tw|taiwan|taipei|kaohsiung)(?:[^a-z0-9]|$)|台湾|台北|高雄|hinet/i, name: '台湾', flag: '🇹🇼' },
+  { regex: /(?:^|[^a-z0-9])(?:jp|japan|tokyo|tyo|nrt|osaka|kix)(?:[^a-z0-9]|$)|日本|东京|大阪|软银/i, name: '日本', flag: '🇯🇵' },
+  { regex: /(?:^|[^a-z0-9])(?:sg|singapore|sin)(?:[^a-z0-9]|$)|新加坡|狮城/i, name: '新加坡', flag: '🇸🇬' },
+  { regex: /(?:^|[^a-z0-9])(?:us|usa|america|united\s*states|la|lax|los\s*angeles|sjc|san\s*jose|sea|seattle|nyc|new\s*york|ewr|dfw|dallas|texas|ord|chicago|iad|ashburn|virginia|mia|miami|phx|phoenix|slc|pdx|portland|atl|atlanta|sfo|silicon\s*valley)(?:[^a-z0-9]|$)|美国|洛杉矶|圣何塞|硅谷|旧金山|西雅图|纽约|达拉斯|德州|芝加哥|阿什本|弗吉尼亚|迈阿密|凤凰城|盐湖城|波特兰|亚特兰大/i, name: '美国', flag: '🇺🇸' },
+  { regex: /(?:^|[^a-z0-9])(?:kr|korea|seoul|icn)(?:[^a-z0-9]|$)|韩国|首尔|春川/i, name: '韩国', flag: '🇰🇷' },
+  { regex: /(?:^|[^a-z0-9])(?:uk|gb|britain|united\s*kingdom|london|lhr|manchester)(?:[^a-z0-9]|$)|英国|伦敦|曼彻斯特/i, name: '英国', flag: '🇬🇧' },
+  { regex: /(?:^|[^a-z0-9])(?:de|germany|frankfurt|fra|berlin)(?:[^a-z0-9]|$)|德国|法兰克福|柏林/i, name: '德国', flag: '🇩🇪' },
+  { regex: /(?:^|[^a-z0-9])(?:nl|netherlands|amsterdam|ams)(?:[^a-z0-9]|$)|荷兰|阿姆斯特丹/i, name: '荷兰', flag: '🇳🇱' },
+  { regex: /(?:^|[^a-z0-9])(?:ca|canada|toronto|yyz|vancouver|yvr|montreal)(?:[^a-z0-9]|$)|加拿大|多伦多|温哥华|蒙特利尔/i, name: '加拿大', flag: '🇨🇦' },
+  { regex: /(?:^|[^a-z0-9])(?:au|australia|sydney|syd|melbourne|mel)(?:[^a-z0-9]|$)|澳大利亚|悉尼|墨尔本/i, name: '澳大利亚', flag: '🇦🇺' }
 ];
 
-const esc = s => s.replace(/[.*+?^${}()|[\]\]/g, '\$&');
-const isIp = s => /^(?:\d{1,3}\.){3}\d{1,3}$/.test(s) || s.includes(':');
-const fpOf = p => `${p.type}|${p.server}|${p.port}|${p.uuid || p.password || ''}|${p.servername || p.sni || ''}`;
+const CITY_RULES = [
+  // 美国
+  { regex: /(?:^|[^a-z0-9])(?:la|lax|los\s*angeles)(?:[^a-z0-9]|$)|洛杉矶/i, name: '洛杉矶', country: '美国' },
+  { regex: /(?:^|[^a-z0-9])(?:sjc|san\s*jose|silicon\s*valley)(?:[^a-z0-9]|$)|圣何塞|硅谷/i, name: '圣何塞', country: '美国' },
+  { regex: /(?:^|[^a-z0-9])(?:sfo|san\s*francisco)(?:[^a-z0-9]|$)|旧金山/i, name: '旧金山', country: '美国' },
+  { regex: /(?:^|[^a-z0-9])(?:sea|seattle)(?:[^a-z0-9]|$)|西雅图/i, name: '西雅图', country: '美国' },
+  { regex: /(?:^|[^a-z0-9])(?:nyc|new\s*york|ewr)(?:[^a-z0-9]|$)|纽约/i, name: '纽约', country: '美国' },
+  { regex: /(?:^|[^a-z0-9])(?:dfw|dallas|texas)(?:[^a-z0-9]|$)|达拉斯|德州/i, name: '达拉斯', country: '美国' },
+  { regex: /(?:^|[^a-z0-9])(?:ord|chicago)(?:[^a-z0-9]|$)|芝加哥/i, name: '芝加哥', country: '美国' },
+  { regex: /(?:^|[^a-z0-9])(?:iad|ashburn|virginia)(?:[^a-z0-9]|$)|阿什本|弗吉尼亚/i, name: '阿什本', country: '美国' },
+  { regex: /(?:^|[^a-z0-9])(?:mia|miami)(?:[^a-z0-9]|$)|迈阿密/i, name: '迈阿密', country: '美国' },
+  { regex: /(?:^|[^a-z0-9])(?:phx|phoenix)(?:[^a-z0-9]|$)|凤凰城/i, name: '凤凰城', country: '美国' },
+  { regex: /(?:^|[^a-z0-9])(?:slc|salt\s*lake)(?:[^a-z0-9]|$)|盐湖城/i, name: '盐湖城', country: '美国' },
+  { regex: /(?:^|[^a-z0-9])(?:pdx|portland)(?:[^a-z0-9]|$)|波特兰/i, name: '波特兰', country: '美国' },
+  { regex: /(?:^|[^a-z0-9])(?:atl|atlanta)(?:[^a-z0-9]|$)|亚特兰大/i, name: '亚特兰大', country: '美国' },
+  { regex: /(?:^|[^a-z0-9])(?:buf|buffalo)(?:[^a-z0-9]|$)|水牛城|布法罗/i, name: '水牛城', country: '美国' },
+  // 亚太
+  { regex: /(?:^|[^a-z0-9])(?:tokyo|tyo|nrt)(?:[^a-z0-9]|$)|东京/i, name: '东京', country: '日本' },
+  { regex: /(?:^|[^a-z0-9])(?:osaka|kix)(?:[^a-z0-9]|$)|大阪/i, name: '大阪', country: '日本' },
+  { regex: /(?:^|[^a-z0-9])(?:taipei|tpe)(?:[^a-z0-9]|$)|台北/i, name: '台北', country: '台湾' },
+  { regex: /(?:^|[^a-z0-9])(?:kaohsiung|khh)(?:[^a-z0-9]|$)|高雄/i, name: '高雄', country: '台湾' },
+  { regex: /(?:^|[^a-z0-9])(?:seoul|icn)(?:[^a-z0-9]|$)|首尔/i, name: '首尔', country: '韩国' },
+  { regex: /春川/i, name: '春川', country: '韩国' },
+  // 欧洲
+  { regex: /(?:^|[^a-z0-9])(?:london|lhr)(?:[^a-z0-9]|$)|伦敦/i, name: '伦敦', country: '英国' },
+  { regex: /(?:^|[^a-z0-9])(?:frankfurt|fra)(?:[^a-z0-9]|$)|法兰克福/i, name: '法兰克福', country: '德国' },
+  { regex: /(?:^|[^a-z0-9])(?:amsterdam|ams)(?:[^a-z0-9]|$)|阿姆斯特丹/i, name: '阿姆斯特丹', country: '荷兰' },
+  // 加澳
+  { regex: /(?:^|[^a-z0-9])(?:toronto|yyz)(?:[^a-z0-9]|$)|多伦多/i, name: '多伦多', country: '加拿大' },
+  { regex: /(?:^|[^a-z0-9])(?:vancouver|yvr)(?:[^a-z0-9]|$)|温哥华/i, name: '温哥华', country: '加拿大' },
+  { regex: /(?:^|[^a-z0-9])(?:sydney|syd)(?:[^a-z0-9]|$)|悉尼/i, name: '悉尼', country: '澳大利亚' },
+  { regex: /(?:^|[^a-z0-9])(?:melbourne|mel)(?:[^a-z0-9]|$)|墨尔本/i, name: '墨尔本', country: '澳大利亚' }
+];
 
-const cleanName = s => (s || '')
-  .replace(/\s*\d+(?:\.\d+)?\s*[KMGT]?B\s*📊.*$/i, '')
-  .replace(/\s*\d+\s*天\s*⏳.*$/i, '')
-  .replace(/[-_][A-Za-z0-9]{5,}(?:[-_](?:anytls|hy2|hysteria2|vless|vmess|trojan|ss))?$/i, '')
-  .trim();
+const LINE_BRANDS = [
+  { regex: /(?:^|[^a-z0-9])(?:fron|blossom|sixtynet)(?:[^a-z0-9]|$)|家宽|住宅/i, label: '家宽', rank: 1 },
+  { regex: /(?:^|[^a-z0-9])(?:bwh|bandwagon)(?:[^a-z0-9]|$)|瓦工/i, label: 'BWH瓦工', rank: 2 },
+  { regex: /(?:^|[^a-z0-9])dmit(?:[^a-z0-9]|$)|大妈/i, label: 'DMIT大妈', rank: 3 },
+  { regex: /(?:^|[^a-z0-9])(?:lightlayer|ll)(?:[^a-z0-9]|$)/i, label: 'LightLayer', rank: 4 },
+  { regex: /(?:^|[^a-z0-9])(?:raksmart|rak)(?:[^a-z0-9]|$)/i, label: 'RakSmart·单向', rank: 5 },
+  { regex: /(?:^|[^a-z0-9])4837(?:[^a-z0-9]|$)/i, label: '4837备用', rank: 9 }
+];
 
-function getCfg() {
-  const a = typeof $arguments !== 'undefined' && $arguments ? $arguments : {};
-  const c = { ...CFG };
-  if (a.name) { try { c.prefix = decodeURIComponent(String(a.name)).trim(); } catch { c.prefix = String(a.name).trim(); } }
-  if (a.nowrap !== undefined && a.nowrap !== false && a.nowrap !== 'false') c.noWrap = true;
-  if (a.noentry !== undefined) c.showIn = false;
-  if (a.nocity !== undefined) c.cityCountries = [];
-  if (a.noproto !== undefined) c.showProto = false;
-  if (a.nonative !== undefined) c.native = false;
-  if (a.mergeproto !== undefined) c.mergeProto = true;
-  if (a.hyfirst !== undefined) c.hyFirst = true;
-  if (a.ping !== undefined) { c.showPing = true; if (!c.tCache) c.tCache = 1000; }
-  if (a.cd !== undefined && !isNaN(+a.cd)) c.tCache = +a.cd;
-  if (a.timeout && !isNaN(+a.timeout)) c.tFirst = +a.timeout;
-  if (a.bs && !isNaN(+a.bs)) c.conc = Math.max(1, Math.min(20, +a.bs));
-  c.refresh = a.refresh !== undefined;
-  return c;
+const PROTO_MAP = {
+  anytls: 'AnyTLS',
+  hysteria2: 'Hy2'
+};
+
+function parseBool(val, fallback = false) {
+  if (val === undefined || val === null || val === '') return fallback;
+  if (typeof val === 'boolean') return val;
+  const s = String(val).trim().toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(s)) return true;
+  if (['0', 'false', 'no', 'off'].includes(s)) return false;
+  return fallback;
 }
 
-function parseMeta(raw, server, c) {
-  const name = cleanName(raw);
-  const tiers = [];
-  for (const k of c.tiers) {
-    const re = /^[a-zA-Z0-9]+$/.test(k) ? new RegExp(`(?:^|[^a-zA-Z0-9])${esc(k)}(?:[^a-zA-Z0-9]|$)`, 'i') : new RegExp(esc(k), 'i');
-    if (re.test(name) && !tiers.some(x => x.toLowerCase() === k.toLowerCase())) tiers.push(k);
-  }
-  const rm = name.match(/(?:(?:\[|\(|【|\s|^)([0-9]+(?:\.[0-9]+)?)\s*(?:x|X|倍)(?:\]|\)|】|\s|$))|(?:(?:x|X)([0-9]+(?:\.[0-9]+)?)(?:\]|\)|】|\s|$))/);
-  const rv = rm ? parseFloat(rm[1] || rm[2]) : NaN;
-  const rate = !isNaN(rv) && !(c.hide1x && rv === 1) ? `${rv}x` : '';
-  const src = `${name} ${server}`;
-  let line = '', lineRank = 5;
-  for (const [re, label, rank] of LINES) {
-    if (re.test(src)) { line = label; lineRank = rank; break; }
-  }
-  const tStr = tiers.join(' ');
-  const tierRank = /IEPL|IPLC|专线|家宽|住宅/i.test(tStr) ? 0 : /GIA|软银/i.test(tStr) ? 1 : /Plus|Ultra|Max/i.test(tStr) ? 2 : /Pro|VIP|SVIP/i.test(tStr) ? 3 : 4;
-  return { name, tiers, tStr, rate, line, lineRank, tierRank };
-}
+function parseConfig() {
+  const args = (typeof $arguments !== 'undefined' && $arguments && typeof $arguments === 'object')
+    ? $arguments
+    : {};
+  const cfg = Object.assign({}, DEFAULT_CONFIG);
 
-async function doh($, host, t) {
-  if (isIp(host)) return host;
-  try {
-    const r = await $.http.get({ url: `https://223.5.5.5/resolve?name=${encodeURIComponent(host)}&type=A`, headers: { Accept: 'application/dns-json' }, timeout: Math.min(t, 1200) });
-    const ans = JSON.parse(r.body)?.Answer;
-    const hit = Array.isArray(ans) && ans.find(x => x.type === 1 && x.data);
-    if (hit) return hit.data;
-  } catch {}
-  return host;
-}
-
-async function geo($, ip, node, t) {
-  const req1 = { url: `http://ip-api.com/json/${ip ? encodeURIComponent(ip) : ''}?fields=status,country,countryCode,city,isp,org,as,hosting,query&lang=zh-CN`, timeout: t };
-  if (node) req1.node = node;
-  try {
-    const t0 = Date.now();
-    const r = await $.http.get(req1);
-    const d = JSON.parse(r.body);
-    if (d?.status === 'success' && d.query) return { ...d, rtt: Date.now() - t0 };
-  } catch {}
-  if (!ip && node) {
+  if (args.name !== undefined && args.name !== '') {
     try {
-      const t0 = Date.now();
-      const r = await $.http.get({ url: 'http://ipwho.is/', node, timeout: t });
-      const d = JSON.parse(r.body);
-      if (d?.success && d.ip) return { query: d.ip, country: d.country, countryCode: d.country_code, city: d.city || '', isp: d.connection?.isp || '', org: d.connection?.org || '', as: d.connection?.asn ? `AS${d.connection.asn}` : '', hosting: d.type === 'hosting', rtt: Date.now() - t0 };
-    } catch {}
+      cfg.airportPrefix = decodeURIComponent(String(args.name)).trim();
+    } catch (e) {
+      cfg.airportPrefix = String(args.name).trim();
+    }
   }
+
+  cfg.noWrap = parseBool(args.nowrap, cfg.noWrap);
+  cfg.mergeProto = parseBool(args.mergeproto, cfg.mergeProto);
+  cfg.hyFirst = parseBool(args.hyfirst, cfg.hyFirst);
+  cfg.showCity = parseBool(args.city, cfg.showCity);
+  cfg.enableGeoLookup = parseBool(args.geo, cfg.enableGeoLookup);
+  cfg.showEntry = parseBool(args.showentry, cfg.showEntry);
+  cfg.emptyFallback = parseBool(args.emptyfallback, cfg.emptyFallback);
+
+  if (args.noproto !== undefined && args.noproto !== '') {
+    cfg.showProto = !parseBool(args.noproto, true);
+  }
+
+  return cfg;
+}
+
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function cleanNodeName(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  let s = raw
+    .replace(/\s*\d+(?:\.\d+)?\s*[KMGT]?B\s*📊.*$/i, '')
+    .replace(/\s*\d+\s*天\s*⏳.*$/i, '')
+    .replace(/\b[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+(?::\d{1,5})?\b/gi, ' ')
+    .replace(/\b(Ultra|Max|Plus|Pro|VIP|SVIP|Lite|Mini|IEPL|IPLC|GIA|BGP)(?:[-_\s]+[A-Za-z0-9]+.*|\d+.*)$/i, '$1')
+    .replace(/(?:[-_][A-Za-z0-9]{5,10})?(?:[-_](?:anytls|hy2|hysteria2|vless|trojan|vmess|ss|ssr))\b.*$/gi, '')
+    .replace(/[\[\(【（]\s*[\)\]】）]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return s;
+}
+
+function parseProbeMeta(rawName, proxy) {
+  let entry = '';
+  let exitText = '';
+
+  if (proxy && typeof proxy === 'object') {
+    if (proxy._exitCity || proxy._exitCountry) {
+      exitText = `${proxy._exitCountry || ''} ${proxy._exitCity || ''}`.trim();
+    }
+    if (proxy._entryCity || proxy._entryISP) {
+      entry = `${proxy._entryCity || ''}${proxy._entryISP || ''}`.trim();
+    }
+  }
+
+  const arrowMatch = rawName.match(/(?:入口|入)[:：]?\s*([^\]\)→>-]+?)\s*(?:->|→|>)\s*(?:出口|出|落地)[:：]?\s*([^\]\)]+)/i);
+  if (arrowMatch) {
+    if (!entry) entry = arrowMatch[1].trim();
+    if (!exitText) exitText = arrowMatch[2].trim();
+  } else {
+    const exitOnly = rawName.match(/(?:出口|出|落地)[:：]\s*([^\]\)|]+)/i);
+    if (exitOnly && !exitText) {
+      exitText = exitOnly[1].trim();
+    }
+  }
+
+  return { entry, exitText };
+}
+
+function detectCountry(text) {
+  for (let i = 0; i < COUNTRY_RULES.length; i++) {
+    if (COUNTRY_RULES[i].regex.test(text)) {
+      return { name: COUNTRY_RULES[i].name, flag: COUNTRY_RULES[i].flag };
+    }
+  }
+  return { name: '其他', flag: '🌐' };
+}
+
+function detectCity(text, countryName) {
+  for (let i = 0; i < CITY_RULES.length; i++) {
+    const rule = CITY_RULES[i];
+    if (rule.regex.test(text)) {
+      if (countryName && countryName !== '其他' && rule.country && rule.country !== countryName) {
+        continue;
+      }
+      return rule.name;
+    }
+  }
+  return '';
+}
+
+function detectLineBrand(cleanName, server) {
+  const text = `${cleanName} ${server || ''}`;
+  for (let i = 0; i < LINE_BRANDS.length; i++) {
+    if (LINE_BRANDS[i].regex.test(text)) {
+      return LINE_BRANDS[i];
+    }
+  }
+  return { label: '', rank: 6 };
+}
+
+function extractTiers(cleanName, tierList) {
+  const found = [];
+  for (let i = 0; i < tierList.length; i++) {
+    const kw = tierList[i];
+    const isAscii = /^[a-zA-Z0-9]+$/.test(kw);
+    const re = isAscii
+      ? new RegExp('(?:^|[^a-zA-Z0-9])' + escapeRegex(kw) + '(?:[^a-zA-Z0-9]|$)', 'i')
+      : new RegExp(escapeRegex(kw), 'i');
+    if (re.test(cleanName) && !found.includes(kw)) {
+      found.push(kw);
+    }
+  }
+  return found;
+}
+
+function extractRate(cleanName) {
+  const m = cleanName.match(/(?:^|[\s\[(|【-])([0-9]+(?:\.[0-9]+)?)\s*(?:x|X|倍)(?:$|[\s\])|】-])/);
+  if (!m) return '';
+  const val = parseFloat(m[1]);
+  if (Number.isNaN(val) || val === 1) return '';
+  return val + 'x';
+}
+
+function getTierRank(tiers) {
+  if (!tiers || tiers.length === 0) return 50;
+  const joined = tiers.join(' ');
+  if (/家宽|住宅/i.test(joined)) return 1;
+  if (/IEPL|IPLC|专线|GIA|软银/i.test(joined)) return 2;
+  if (/Ultra/i.test(joined)) return 3;
+  if (/Max/i.test(joined)) return 4;
+  if (/Plus/i.test(joined)) return 5;
+  if (/Pro/i.test(joined)) return 6;
+  if (/VIP|SVIP/i.test(joined)) return 7;
+  return 20;
+}
+
+async function fetchSingleGeo(host, timeoutMs) {
+  const url = `http://ip-api.com/json/${encodeURIComponent(host)}?lang=zh-CN&fields=status,country,city`;
+
+  if (typeof fetch === 'function') {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = setTimeout(() => {
+      if (controller) controller.abort();
+    }, timeoutMs);
+    try {
+      const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+      clearTimeout(timer);
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data && data.status === 'success') {
+        return { country: data.country || '', city: data.city || '' };
+      }
+      return null;
+    } catch (e) {
+      clearTimeout(timer);
+      return null;
+    }
+  }
+
+  if (typeof $httpClient !== 'undefined' && $httpClient && typeof $httpClient.get === 'function') {
+    return new Promise((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          resolve(null);
+        }
+      }, timeoutMs);
+      try {
+        $httpClient.get({ url, timeout: timeoutMs / 1000 }, (err, resp, body) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (err || !body) return resolve(null);
+          try {
+            const data = typeof body === 'string' ? JSON.parse(body) : body;
+            if (data && data.status === 'success') {
+              resolve({ country: data.country || '', city: data.city || '' });
+            } else {
+              resolve(null);
+            }
+          } catch (e) {
+            resolve(null);
+          }
+        });
+      } catch (e) {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(null);
+        }
+      }
+    });
+  }
+
   return null;
 }
 
-async function pool(items, n, fn) {
-  const res = new Array(items.length);
-  let i = 0;
-  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
-    while (i < items.length) { const k = i++; res[k] = await fn(items[k], k); }
-  }));
-  return res;
+async function lookupEntryGeo(hosts, concurrency, timeoutMs) {
+  const cache = new Map();
+  const uniqueHosts = Array.from(new Set(hosts)).slice(0, 60);
+  if (uniqueHosts.length === 0) return cache;
+
+  let index = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), uniqueHosts.length);
+
+  async function worker() {
+    while (index < uniqueHosts.length) {
+      const current = uniqueHosts[index++];
+      const info = await fetchSingleGeo(current, timeoutMs);
+      if (info) {
+        cache.set(current, info);
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return cache;
 }
 
 async function operator(proxies) {
-  const $ = $substore;
-  const c = getCfg();
-  const t0 = Date.now();
+  if (!Array.isArray(proxies) || proxies.length === 0) return proxies;
 
-  const seenFp = new Set();
-  const list = [];
-  for (const p of proxies) {
-    const tp = (p.type || '').toLowerCase();
-    if (tp !== 'anytls' && tp !== 'hysteria2') continue;
-    const cn = cleanName(p.name);
-    if (!cn || c.junk.some(k => cn.includes(k))) continue;
-    const fp = fpOf(p);
-    if (seenFp.has(fp)) continue;
-    seenFp.add(fp);
-    list.push({ p, tp, fp, meta: parseMeta(p.name, p.server, c) });
-  }
-  if (!list.length) return proxies;
+  const cfg = parseConfig();
+  const protoOrder = cfg.hyFirst ? ['hysteria2', 'anytls'] : ['anytls', 'hysteria2'];
 
-  let store = { nodes: {}, winners: {} };
-  let dirty = c.refresh;
-  if (!c.refresh) {
-    try {
-      const raw = $.read(CK);
-      if (raw) { const parsed = JSON.parse(raw); if (parsed?.nodes) store = parsed; }
-    } catch {}
-  }
+  const filtered = [];
+  const hostsNeedGeo = [];
 
-  const validKeys = Object.keys(store.nodes).filter(k => store.nodes[k]?.ts && t0 - store.nodes[k].ts <= c.ttl);
-  if (validKeys.length > c.maxCache) {
-    validKeys.sort((a, b) => store.nodes[b].ts - store.nodes[a].ts);
-    validKeys.slice(c.maxCache).forEach(k => delete store.nodes[k]);
-    dirty = true;
-  }
-  for (const k of Object.keys(store.nodes)) {
-    if (!validKeys.includes(k)) { delete store.nodes[k]; dirty = true; }
-  }
+  for (let i = 0; i < proxies.length; i++) {
+    const p = proxies[i];
+    if (!p || typeof p !== 'object') continue;
 
-  const uncachedHosts = [...new Set(list.filter(x => !store.nodes[x.fp]?.out).map(x => x.p.server))];
-  const hostGeo = new Map();
-  if (uncachedHosts.length) {
-    await pool(uncachedHosts, c.conc, async h => {
-      const ip = await doh($, h, c.tFirst);
-      hostGeo.set(h, await geo($, ip, null, c.tFirst));
+    const type = String(p.type || '').toLowerCase();
+    if (!cfg.allowedProtos.includes(type)) continue;
+
+    const rawName = String(p.name || '');
+    const isJunk = cfg.junkKeywords.some(kw => rawName.includes(kw));
+    if (isJunk) continue;
+
+    const probe = parseProbeMeta(rawName, p);
+    const clean = cleanNodeName(rawName);
+    if (!clean && !probe.exitText) continue;
+
+    const detectSource = probe.exitText
+      ? `${probe.exitText} ${clean} ${p.server || ''}`
+      : `${clean} ${p.server || ''}`;
+
+    const country = detectCountry(detectSource);
+    const city = cfg.showCity ? detectCity(detectSource, country.name) : '';
+    const brand = detectLineBrand(clean, p.server);
+    const tiers = extractTiers(clean, cfg.tierList);
+
+    if (brand.label === '家宽' && !tiers.includes('家宽')) {
+      tiers.unshift('家宽');
+    }
+
+    const rate = extractRate(clean);
+    const host = String(p.server || '').trim();
+
+    if (cfg.enableGeoLookup && cfg.showCity && !city && host) {
+      hostsNeedGeo.push(host);
+    }
+
+    filtered.push({
+      proxy: p,
+      type,
+      cleanName: clean,
+      country,
+      city,
+      entry: probe.entry,
+      brand,
+      tiers,
+      rate,
+      tierRank: getTierRank(tiers)
     });
   }
 
-  const alive = (await pool(list, c.conc, async item => {
-    const cached = store.nodes[item.fp];
-    if (cached?.out) {
-      let ping = cached.ping || cached.out.rtt || 300;
-      if (c.tCache > 0) {
-        try {
-          const s = Date.now();
-          await $.http.get({ url: c.testUrl, node: item.p, timeout: c.tCache });
-          ping = Math.round(c.alpha * (Date.now() - s) + (1 - c.alpha) * ping);
-          cached.ping = ping;
-          dirty = true;
-        } catch { ping += 150; }
+  if (filtered.length === 0) {
+    return cfg.emptyFallback ? proxies : [];
+  }
+
+  if (cfg.enableGeoLookup && hostsNeedGeo.length > 0) {
+    const geoMap = await lookupEntryGeo(hostsNeedGeo, cfg.geoConcurrency, cfg.geoTimeoutMs);
+    for (let i = 0; i < filtered.length; i++) {
+      const item = filtered[i];
+      if (item.city) continue;
+      const host = String(item.proxy.server || '').trim();
+      const geo = geoMap.get(host);
+      if (!geo) continue;
+
+      if (item.country.name === '其他' && geo.country) {
+        const detectedC = detectCountry(geo.country);
+        if (detectedC.name !== '其他') item.country = detectedC;
       }
-      return { ...item, inD: cached.inD, out: cached.out, ping };
+      if (geo.city) {
+        const mappedCity = detectCity(geo.city, item.country.name);
+        item.city = mappedCity || geo.city;
+      }
     }
-    const out = await geo($, '', item.p, c.tFirst);
-    if (!out) return null;
-    const inD = hostGeo.get(item.p.server) || null;
-    const ping = out.rtt || 300;
-    store.nodes[item.fp] = { inD, out, ping, ts: t0 };
-    dirty = true;
-    return { ...item, inD, out, ping };
-  })).filter(Boolean);
-
-  if (!alive.length) {
-    $.notify?.('Sub-Store 熔断保底', '节点探测全部超时，已清洗名称并原样保留防断网。');
-    return list.map(x => { x.p.name = `离线保底 · ${x.meta.name}`; return x.p; });
   }
 
-  const groups = new Map();
-  for (const x of alive) {
-    const cName = C_MAP[x.out.countryCode]?.[0] || x.out.country || '未知';
-    if (c.excludeCountries.includes(cName)) continue;
-    const pDim = c.mergeProto ? 'all' : x.tp;
-    const key = `${x.out.query}|${pDim}|${x.meta.tStr}|${x.meta.rate}`;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(x);
+  const dedupMap = new Map();
+  for (let i = 0; i < filtered.length; i++) {
+    const item = filtered[i];
+    const host = String(item.proxy.server || '').toLowerCase().trim();
+    const sni = String(item.proxy.sni || item.proxy.servername || '').toLowerCase().trim();
+    const protoKey = cfg.mergeProto ? 'merged' : item.type;
+    const tierKey = item.tiers.join('+');
+    const fingerprint = [host, sni, item.country.name, item.city, protoKey, tierKey, item.rate].join('|');
+
+    if (!dedupMap.has(fingerprint)) {
+      dedupMap.set(fingerprint, item);
+    } else {
+      const existing = dedupMap.get(fingerprint);
+      const pNew = protoOrder.indexOf(item.type);
+      const pOld = protoOrder.indexOf(existing.type);
+
+      if (pNew !== pOld) {
+        if (pNew < pOld) dedupMap.set(fingerprint, item);
+      } else {
+        const portNew = Number(item.proxy.port) || 99999;
+        const portOld = Number(existing.proxy.port) || 99999;
+        if (portNew < portOld) dedupMap.set(fingerprint, item);
+      }
+    }
   }
 
-  const pRank = tp => c.hyFirst ? (tp === 'hysteria2' ? 0 : 1) : (tp === 'anytls' ? 0 : 1);
-  const winners = [];
-  for (const [key, arr] of groups.entries()) {
-    arr.sort((a, b) => {
-      if (c.mergeProto && a.tp !== b.tp) return pRank(a.tp) - pRank(b.tp);
-      if (a.meta.lineRank !== b.meta.lineRank) return a.meta.lineRank - b.meta.lineRank;
-      return a.ping - b.ping;
+  const deduped = Array.from(dedupMap.values());
+
+  deduped.sort((a, b) => {
+    const cA = cfg.countryOrder.indexOf(a.country.name);
+    const cB = cfg.countryOrder.indexOf(b.country.name);
+    const rankCA = cA === -1 ? 999 : cA;
+    const rankCB = cB === -1 ? 999 : cB;
+    if (rankCA !== rankCB) return rankCA - rankCB;
+
+    if (a.brand.rank !== b.brand.rank) return a.brand.rank - b.brand.rank;
+    if (a.tierRank !== b.tierRank) return a.tierRank - b.tierRank;
+
+    if (a.city !== b.city) {
+      if (!a.city) return 1;
+      if (!b.city) return -1;
+      return a.city.localeCompare(b.city, 'zh-Hans-CN');
+    }
+
+    const pA = protoOrder.indexOf(a.type);
+    const pB = protoOrder.indexOf(b.type);
+    if (pA !== pB) return pA - pB;
+
+    return String(a.proxy.server || '').localeCompare(String(b.proxy.server || ''));
+  });
+
+  const groupTotals = {};
+  for (let i = 0; i < deduped.length; i++) {
+    const item = deduped[i];
+    const gKey = [
+      item.country.name,
+      item.city,
+      item.brand.label,
+      item.tiers.join('+'),
+      item.rate,
+      cfg.mergeProto ? 'merged' : item.type
+    ].join('_');
+    item._gKey = gKey;
+    groupTotals[gKey] = (groupTotals[gKey] || 0) + 1;
+  }
+
+  const counters = {};
+  let prefixStr = '';
+  if (cfg.airportPrefix) {
+    prefixStr = cfg.noWrap
+      ? (cfg.airportPrefix + ' ')
+      : (cfg.prefixLeft + cfg.airportPrefix + cfg.prefixRight);
+  }
+
+  const result = [];
+  for (let i = 0; i < deduped.length; i++) {
+    const item = deduped[i];
+    counters[item._gKey] = (counters[item._gKey] || 0) + 1;
+    const total = groupTotals[item._gKey];
+    const idxStr = (cfg.hideSingleIndex && total === 1)
+      ? ''
+      : String(counters[item._gKey]).padStart(2, '0');
+
+    const regionStr = (item.city && item.city !== item.country.name)
+      ? `${item.country.name}${cfg.citySeparator}${item.city}`
+      : item.country.name;
+
+    const brandTag = (item.brand.label && item.brand.label !== '家宽') ? item.brand.label : '';
+    const protoTag = cfg.showProto ? (PROTO_MAP[item.type] || item.type.toUpperCase()) : '';
+    const entryTag = (cfg.showEntry && item.entry) ? `[入:${item.entry}]` : '';
+    const tags = [brandTag, ...item.tiers, item.rate, entryTag, protoTag].filter(Boolean);
+    const tagsStr = tags.join(cfg.tagSeparator);
+
+    const parts = [
+      prefixStr + item.country.flag + ' ' + regionStr,
+      idxStr,
+      tagsStr
+    ].filter(Boolean);
+
+    result.push({
+      ...item.proxy,
+      name: parts.join(' ').replace(/\s+/g, ' ').trim()
     });
-    let best = arr[0];
-    const prevFp = store.winners[key];
-    if (prevFp && best.fp !== prevFp) {
-      const prev = arr.find(x => x.fp === prevFp);
-      if (prev && prev.tp === best.tp && prev.meta.lineRank === best.meta.lineRank && prev.ping - best.ping < c.debounce) best = prev;
-    }
-    if (store.winners[key] !== best.fp) { store.winners[key] = best.fp; dirty = true; }
-    winners.push(best);
   }
 
-  if (dirty) { try { $.write(JSON.stringify(store), CK); } catch {} }
+  if (typeof $substore !== 'undefined' && typeof $substore.notify === 'function') {
+    $substore.notify('节点净化完成', `原始 ${proxies.length} → 去重后 ${result.length} 个`);
+  }
 
-  const rows = winners.map(x => {
-    const [country, flag] = C_MAP[x.out.countryCode] || [x.out.country || '未知', '🌐'];
-    const rawCity = (x.out.city || '').trim();
-    const city = c.cityCountries.includes(x.out.countryCode) && rawCity && (CITY_MAP[rawCity] || rawCity) !== country ? `·${CITY_MAP[rawCity] || rawCity}` : '';
-    let inStr = '', inKey = 'none';
-    if (c.showIn && x.inD?.query && x.inD.query !== x.out.query) {
-      if (x.inD.countryCode === 'CN') {
-        const isp = `${x.inD.isp || ''} ${x.inD.as || ''} ${x.inD.org || ''}`.toLowerCase();
-        const badge = /chinanet|telecom|ctcc|4134|4809|23764/.test(isp) ? '🅳' : /unicom|cncgroup|4837|9929|10099/.test(isp) ? '🅻' : /mobile|cmnet|9808|58453/.test(isp) ? '🆈' : 'BGP';
-        inKey = `${badge}${(x.inD.city || '').replace(/市$/, '')}`;
-        inStr = `${inKey} → `;
-      } else if (!c.onlyCnIn) {
-        const [ic, iflag] = C_MAP[x.inD.countryCode] || [x.inD.country || '境外', '🌐'];
-        inKey = `${iflag} ${ic}`;
-        inStr = `${inKey} → `;
-      }
-    }
-    const gKey = `${country}${city}_${x.meta.tierRank}_${x.meta.tStr}_${x.meta.lineRank}_${inKey}`;
-    return { ...x, country, flag, city, inStr, inKey, gKey };
-  });
-
-  rows.sort((a, b) => {
-    const ca = c.order.indexOf(a.country), cb = c.order.indexOf(b.country);
-    const ra = ca === -1 ? 999 : ca, rb = cb === -1 ? 999 : cb;
-    if (ra !== rb) return ra - rb;
-    if (a.city !== b.city) return a.city.localeCompare(b.city, 'zh-CN');
-    if (a.meta.tierRank !== b.meta.tierRank) return a.meta.tierRank - b.meta.tierRank;
-    if (a.meta.tStr !== b.meta.tStr) return a.meta.tStr.localeCompare(b.meta.tStr, 'zh-CN');
-    if (a.meta.lineRank !== b.meta.lineRank) return a.meta.lineRank - b.meta.lineRank;
-    if (a.inKey !== b.inKey) return a.inKey.localeCompare(b.inKey, 'zh-CN');
-    if (a.ping !== b.ping) return a.ping - b.ping;
-    return pRank(a.tp) - pRank(b.tp);
-  });
-
-  const totals = {}, counts = {};
-  rows.forEach(r => totals[r.gKey] = (totals[r.gKey] || 0) + 1);
-
-  const outList = rows.map(r => {
-    const pre = c.prefix ? (c.noWrap ? `${c.prefix} ` : `${c.wrap[0]}${c.prefix}${c.wrap[1]}`) : '';
-    const ispStr = `${r.out.isp || ''} ${r.out.org || ''} ${r.out.as || ''} ${r.meta.name}`;
-    const isNat = c.native && !/原生|家宽|住宅/.test(r.meta.tStr) && !IDC_RE.test(ispStr) && (RES_RE.test(ispStr) || r.out.hosting === false);
-    const tags = [
-      r.meta.line,
-      r.meta.tStr,
-      isNat ? '原生' : '',
-      r.meta.rate,
-      r.out.query?.includes(':') ? 'IPv6' : '',
-      c.showPing && r.ping < 999 ? `${r.ping}ms` : '',
-      c.showProto ? (r.tp === 'hysteria2' ? 'Hy2' : 'AnyTLS') : ''
-    ].filter(Boolean).join(c.sep);
-
-    counts[r.gKey] = (counts[r.gKey] || 0) + 1;
-    const idx = c.hideOne && totals[r.gKey] === 1 ? '' : String(counts[r.gKey]).padStart(2, '0');
-
-    r.p.name = c.tpl
-      .replace('{prefix}', pre)
-      .replace('{in}', r.inStr)
-      .replace('{flag}', r.flag)
-      .replace('{country}', r.country)
-      .replace('{city}', r.city)
-      .replace('{idx}', idx)
-      .replace('{tags}', tags)
-      .replace(/\s+/g, ' ')
-      .trim();
-    return r.p;
-  });
-
-  $.notify?.('Loon 节点净化完成', `原 ${proxies.length} → 精选 ${alive.length} → 独立真机 ${outList.length} 条（${((Date.now() - t0) / 1000).toFixed(2)}s）`);
-  return outList;
+  return result;
 }
