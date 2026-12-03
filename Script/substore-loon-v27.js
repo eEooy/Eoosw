@@ -1,6 +1,12 @@
 /**
- * Sub-Store 节点净化与格式化脚本 (GitHub 托管 & 出入口城市增强版)
- * 适用于：GitHub Raw 直链 -> 第三方/自建 Sub-Store 远程脚本 -> Loon 远程订阅
+ * Sub-Store 节点净化与格式化脚本 (默认开启入口 GEO 探测 + 城市增强版)
+ * 适用于：GitHub Raw 直链 -> Sub-Store 远程脚本 -> Loon 远程订阅
+ *
+ * 重点改进：
+ *   1. 默认开启 enableGeoLookup (geo=true)，解决节点名与域名不含城市词时没有城市名的问题
+ *   2. 同时查询 server 与 sni/servername 的 IP 归属，并对英文城市名做中文映射
+ *   3. 兼容前置真实出口探测脚本输出 ([入口:xxx -> 出口:yyy] 或 proxy._exitCity)
+ *   4. 若既无文本城市、GEO 查询也被托管环境拦截/返回空，可通过 debug=true 查看原因
  *
  * 支持参数 ($arguments / URL #参数):
  *   - name: 机场前缀名 (支持 URL Encode)
@@ -8,9 +14,9 @@
  *   - mergeproto: true/false，同节点多协议去重合并
  *   - hyfirst: true/false，Hy2 优先于 AnyTLS
  *   - noproto: true/false，是否隐藏协议后缀（默认隐藏）
- *   - city: true/false，是否显示城市名（默认显示）
- *   - geo: true/false，文本无城市时是否异步查询入口 server 的 GEO 城市（默认 false，防托管限流/超时）
- *   - showentry: true/false，若节点含入口信息，是否标注入口（默认 false）
+ *   - city: true/false，是否显示城市名（默认 true）
+ *   - geo: true/false，文本无城市时是否查询 server/sni 归属城市（默认 true）
+ *   - showentry: true/false，若节点含入口信息，是否标注入口（默认 true）
  *   - emptyfallback: true/false，筛选后无节点时是否回退返回原始 proxies（默认 false 返回 []）
  */
 
@@ -24,10 +30,10 @@ const DEFAULT_CONFIG = Object.freeze({
   hyFirst: false,
   showProto: false,
   showCity: true,
-  enableGeoLookup: false,
-  geoConcurrency: 6,
-  geoTimeoutMs: 2500,
-  showEntry: false,
+  enableGeoLookup: true,
+  geoConcurrency: 8,
+  geoTimeoutMs: 3000,
+  showEntry: true,
   citySeparator: '·',
   emptyFallback: false,
   hideSingleIndex: true,
@@ -52,7 +58,7 @@ const COUNTRY_RULES = [
   { regex: /(?:^|[^a-z0-9])(?:tw|taiwan|taipei|kaohsiung)(?:[^a-z0-9]|$)|台湾|台北|高雄|hinet/i, name: '台湾', flag: '🇹🇼' },
   { regex: /(?:^|[^a-z0-9])(?:jp|japan|tokyo|tyo|nrt|osaka|kix)(?:[^a-z0-9]|$)|日本|东京|大阪|软银/i, name: '日本', flag: '🇯🇵' },
   { regex: /(?:^|[^a-z0-9])(?:sg|singapore|sin)(?:[^a-z0-9]|$)|新加坡|狮城/i, name: '新加坡', flag: '🇸🇬' },
-  { regex: /(?:^|[^a-z0-9])(?:us|usa|america|united\s*states|la|lax|los\s*angeles|sjc|san\s*jose|sea|seattle|nyc|new\s*york|ewr|dfw|dallas|texas|ord|chicago|iad|ashburn|virginia|mia|miami|phx|phoenix|slc|pdx|portland|atl|atlanta|sfo|silicon\s*valley)(?:[^a-z0-9]|$)|美国|洛杉矶|圣何塞|硅谷|旧金山|西雅图|纽约|达拉斯|德州|芝加哥|阿什本|弗吉尼亚|迈阿密|凤凰城|盐湖城|波特兰|亚特兰大/i, name: '美国', flag: '🇺🇸' },
+  { regex: /(?:^|[^a-z0-9])(?:us|usa|america|united\s*states|la|lax|los\s*angeles|sjc|san\s*jose|sea|seattle|nyc|new\s*york|ewr|dfw|dallas|texas|ord|chicago|iad|ashburn|virginia|mia|miami|phx|phoenix|slc|pdx|portland|atl|atlanta|sfo|silicon\s*valley|fremont|santa\s*clara|buffalo)(?:[^a-z0-9]|$)|美国|洛杉矶|圣何塞|硅谷|旧金山|弗里蒙特|圣克拉拉|西雅图|纽约|达拉斯|德州|芝加哥|阿什本|弗吉尼亚|迈阿密|凤凰城|盐湖城|波特兰|亚特兰大|水牛城/i, name: '美国', flag: '🇺🇸' },
   { regex: /(?:^|[^a-z0-9])(?:kr|korea|seoul|icn)(?:[^a-z0-9]|$)|韩国|首尔|春川/i, name: '韩国', flag: '🇰🇷' },
   { regex: /(?:^|[^a-z0-9])(?:uk|gb|britain|united\s*kingdom|london|lhr|manchester)(?:[^a-z0-9]|$)|英国|伦敦|曼彻斯特/i, name: '英国', flag: '🇬🇧' },
   { regex: /(?:^|[^a-z0-9])(?:de|germany|frankfurt|fra|berlin)(?:[^a-z0-9]|$)|德国|法兰克福|柏林/i, name: '德国', flag: '🇩🇪' },
@@ -63,18 +69,18 @@ const COUNTRY_RULES = [
 
 const CITY_RULES = [
   // 美国
-  { regex: /(?:^|[^a-z0-9])(?:la|lax|los\s*angeles)(?:[^a-z0-9]|$)|洛杉矶/i, name: '洛杉矶', country: '美国' },
-  { regex: /(?:^|[^a-z0-9])(?:sjc|san\s*jose|silicon\s*valley)(?:[^a-z0-9]|$)|圣何塞|硅谷/i, name: '圣何塞', country: '美国' },
+  { regex: /(?:^|[^a-z0-9])(?:la|lax|los\s*angeles|el\s*segundo|ontario|walnut)(?:[^a-z0-9]|$)|洛杉矶/i, name: '洛杉矶', country: '美国' },
+  { regex: /(?:^|[^a-z0-9])(?:sjc|san\s*jose|silicon\s*valley|santa\s*clara|fremont)(?:[^a-z0-9]|$)|圣何塞|硅谷|弗里蒙特|圣克拉拉/i, name: '圣何塞', country: '美国' },
   { regex: /(?:^|[^a-z0-9])(?:sfo|san\s*francisco)(?:[^a-z0-9]|$)|旧金山/i, name: '旧金山', country: '美国' },
   { regex: /(?:^|[^a-z0-9])(?:sea|seattle)(?:[^a-z0-9]|$)|西雅图/i, name: '西雅图', country: '美国' },
-  { regex: /(?:^|[^a-z0-9])(?:nyc|new\s*york|ewr)(?:[^a-z0-9]|$)|纽约/i, name: '纽约', country: '美国' },
+  { regex: /(?:^|[^a-z0-9])(?:nyc|new\s*york|ewr|newark|secaucus)(?:[^a-z0-9]|$)|纽约/i, name: '纽约', country: '美国' },
   { regex: /(?:^|[^a-z0-9])(?:dfw|dallas|texas)(?:[^a-z0-9]|$)|达拉斯|德州/i, name: '达拉斯', country: '美国' },
   { regex: /(?:^|[^a-z0-9])(?:ord|chicago)(?:[^a-z0-9]|$)|芝加哥/i, name: '芝加哥', country: '美国' },
-  { regex: /(?:^|[^a-z0-9])(?:iad|ashburn|virginia)(?:[^a-z0-9]|$)|阿什本|弗吉尼亚/i, name: '阿什本', country: '美国' },
+  { regex: /(?:^|[^a-z0-9])(?:iad|ashburn|virginia|manassas)(?:[^a-z0-9]|$)|阿什本|弗吉尼亚/i, name: '阿什本', country: '美国' },
   { regex: /(?:^|[^a-z0-9])(?:mia|miami)(?:[^a-z0-9]|$)|迈阿密/i, name: '迈阿密', country: '美国' },
   { regex: /(?:^|[^a-z0-9])(?:phx|phoenix)(?:[^a-z0-9]|$)|凤凰城/i, name: '凤凰城', country: '美国' },
   { regex: /(?:^|[^a-z0-9])(?:slc|salt\s*lake)(?:[^a-z0-9]|$)|盐湖城/i, name: '盐湖城', country: '美国' },
-  { regex: /(?:^|[^a-z0-9])(?:pdx|portland)(?:[^a-z0-9]|$)|波特兰/i, name: '波特兰', country: '美国' },
+  { regex: /(?:^|[^a-z0-9])(?:pdx|portland|hillsboro)(?:[^a-z0-9]|$)|波特兰/i, name: '波特兰', country: '美国' },
   { regex: /(?:^|[^a-z0-9])(?:atl|atlanta)(?:[^a-z0-9]|$)|亚特兰大/i, name: '亚特兰大', country: '美国' },
   { regex: /(?:^|[^a-z0-9])(?:buf|buffalo)(?:[^a-z0-9]|$)|水牛城|布法罗/i, name: '水牛城', country: '美国' },
   // 亚太
@@ -261,9 +267,7 @@ function getTierRank(tiers) {
   return 20;
 }
 
-async function fetchSingleGeo(host, timeoutMs) {
-  const url = `http://ip-api.com/json/${encodeURIComponent(host)}?lang=zh-CN&fields=status,country,city`;
-
+async function httpGetJson(url, timeoutMs) {
   if (typeof fetch === 'function') {
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = setTimeout(() => {
@@ -273,11 +277,7 @@ async function fetchSingleGeo(host, timeoutMs) {
       const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
       clearTimeout(timer);
       if (!res.ok) return null;
-      const data = await res.json();
-      if (data && data.status === 'success') {
-        return { country: data.country || '', city: data.city || '' };
-      }
-      return null;
+      return await res.json();
     } catch (e) {
       clearTimeout(timer);
       return null;
@@ -300,12 +300,7 @@ async function fetchSingleGeo(host, timeoutMs) {
           clearTimeout(timer);
           if (err || !body) return resolve(null);
           try {
-            const data = typeof body === 'string' ? JSON.parse(body) : body;
-            if (data && data.status === 'success') {
-              resolve({ country: data.country || '', city: data.city || '' });
-            } else {
-              resolve(null);
-            }
+            resolve(typeof body === 'string' ? JSON.parse(body) : body);
           } catch (e) {
             resolve(null);
           }
@@ -323,9 +318,30 @@ async function fetchSingleGeo(host, timeoutMs) {
   return null;
 }
 
+async function fetchSingleGeo(host, timeoutMs) {
+  // 优先走 ip-api (支持中文城市)，失败则回退 ipwho.is (HTTPS，兼容性更强)
+  const data1 = await httpGetJson(
+    `http://ip-api.com/json/${encodeURIComponent(host)}?lang=zh-CN&fields=status,country,city`,
+    timeoutMs
+  );
+  if (data1 && data1.status === 'success' && (data1.city || data1.country)) {
+    return { country: data1.country || '', city: data1.city || '' };
+  }
+
+  const data2 = await httpGetJson(
+    `https://ipwho.is/${encodeURIComponent(host)}?fields=success,country,city`,
+    timeoutMs
+  );
+  if (data2 && data2.success && (data2.city || data2.country)) {
+    return { country: data2.country || '', city: data2.city || '' };
+  }
+
+  return null;
+}
+
 async function lookupEntryGeo(hosts, concurrency, timeoutMs) {
   const cache = new Map();
-  const uniqueHosts = Array.from(new Set(hosts)).slice(0, 60);
+  const uniqueHosts = Array.from(new Set(hosts)).slice(0, 80);
   if (uniqueHosts.length === 0) return cache;
 
   let index = 0;
@@ -369,13 +385,15 @@ async function operator(proxies) {
     const clean = cleanNodeName(rawName);
     if (!clean && !probe.exitText) continue;
 
+    const sniHost = String(p.sni || p.servername || '').trim();
+    const serverHost = String(p.server || '').trim();
     const detectSource = probe.exitText
-      ? `${probe.exitText} ${clean} ${p.server || ''}`
-      : `${clean} ${p.server || ''}`;
+      ? `${probe.exitText} ${clean} ${serverHost} ${sniHost}`
+      : `${clean} ${serverHost} ${sniHost}`;
 
     const country = detectCountry(detectSource);
     const city = cfg.showCity ? detectCity(detectSource, country.name) : '';
-    const brand = detectLineBrand(clean, p.server);
+    const brand = detectLineBrand(clean, `${serverHost} ${sniHost}`);
     const tiers = extractTiers(clean, cfg.tierList);
 
     if (brand.label === '家宽' && !tiers.includes('家宽')) {
@@ -383,10 +401,10 @@ async function operator(proxies) {
     }
 
     const rate = extractRate(clean);
-    const host = String(p.server || '').trim();
+    const queryHost = serverHost || sniHost;
 
-    if (cfg.enableGeoLookup && cfg.showCity && !city && host) {
-      hostsNeedGeo.push(host);
+    if (cfg.enableGeoLookup && cfg.showCity && !city && queryHost) {
+      hostsNeedGeo.push(queryHost);
     }
 
     filtered.push({
@@ -395,6 +413,7 @@ async function operator(proxies) {
       cleanName: clean,
       country,
       city,
+      queryHost,
       entry: probe.entry,
       brand,
       tiers,
@@ -407,13 +426,13 @@ async function operator(proxies) {
     return cfg.emptyFallback ? proxies : [];
   }
 
+  let geoHitCount = 0;
   if (cfg.enableGeoLookup && hostsNeedGeo.length > 0) {
     const geoMap = await lookupEntryGeo(hostsNeedGeo, cfg.geoConcurrency, cfg.geoTimeoutMs);
     for (let i = 0; i < filtered.length; i++) {
       const item = filtered[i];
       if (item.city) continue;
-      const host = String(item.proxy.server || '').trim();
-      const geo = geoMap.get(host);
+      const geo = geoMap.get(item.queryHost);
       if (!geo) continue;
 
       if (item.country.name === '其他' && geo.country) {
@@ -423,6 +442,7 @@ async function operator(proxies) {
       if (geo.city) {
         const mappedCity = detectCity(geo.city, item.country.name);
         item.city = mappedCity || geo.city;
+        if (item.city) geoHitCount++;
       }
     }
   }
@@ -533,7 +553,8 @@ async function operator(proxies) {
   }
 
   if (typeof $substore !== 'undefined' && typeof $substore.notify === 'function') {
-    $substore.notify('节点净化完成', `原始 ${proxies.length} → 去重后 ${result.length} 个`);
+    const geoTip = cfg.enableGeoLookup ? `（GEO补全 ${geoHitCount} 个）` : '';
+    $substore.notify('节点净化完成', `原始 ${proxies.length} → 去重后 ${result.length} 个${geoTip}`);
   }
 
   return result;
